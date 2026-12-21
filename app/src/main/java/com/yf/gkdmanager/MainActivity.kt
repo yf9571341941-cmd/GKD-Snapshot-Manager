@@ -55,7 +55,7 @@ private fun SnapshotManagerScreen() {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
-    var selectedNode by remember { mutableStateOf<Int?>(null) }
+    var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
     var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
     var mode by remember { mutableStateOf("new") }
@@ -85,9 +85,9 @@ private fun SnapshotManagerScreen() {
                         SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
                     }
                     snapshot = parsed
-                    selectedNode = parsed.nodes.firstOrNull {
+                    selectedNodeIds = setOf(parsed.nodes.firstOrNull {
                         (it.desc.orEmpty() + " " + it.text.orEmpty() + " " + it.viewId.orEmpty()).contains("关闭", true)
-                    }?.id ?: parsed.nodes.firstOrNull()?.id
+                    }?.id ?: parsed.nodes.firstOrNull()?.id ?: -1)
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件。"
                 } catch (t: Throwable) {
                     error = t.message ?: "快照解析失败"
@@ -133,116 +133,76 @@ private fun SnapshotManagerScreen() {
 
     fun buildPreview() {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
-        val node = snap.nodes.firstOrNull { it.id == selectedNode }
-            ?: run { error = "请选择一个可点击控件"; return }
+        val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
+        if (selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
         if (title.isBlank()) { error = "规则标题不能为空"; return }
-        if (mode == "new" && title in groupNames) {
-            error = "该标题已存在，请选择合并模式或修改标题"
-            return
-        }
-
+        if (mode == "new" && title in groupNames) { error = "该标题已存在，请选择合并模式或修改标题"; return }
         try {
             val root = JsonParser.parseString(source).asJsonObject
             val apps = root.getAsJsonArray("apps") ?: JsonArray().also { root.add("apps", it) }
             val app = apps.firstOrNull { it.asJsonObject.get("id")?.asString == snap.packageName }?.asJsonObject
-                ?: JsonObject().apply {
-                    addProperty("id", snap.packageName)
-                    addProperty("name", snap.appName)
-                    add("groups", JsonArray())
-                }.also { apps.add(it) }
+                ?: JsonObject().apply { addProperty("id", snap.packageName); addProperty("name", snap.appName); add("groups", JsonArray()) }.also { apps.add(it) }
             val groups = app.getAsJsonArray("groups") ?: JsonArray().also { app.add("groups", it) }
-            val group = if (mode == "merge") {
-                groups.firstOrNull { it.asJsonObject.get("name")?.asString == title }?.asJsonObject
-                    ?: throw IllegalArgumentException("找不到要合并的规则标题")
-            } else null
-
-            val matches = node.toSelector()
+            val group = if (mode == "merge") groups.firstOrNull { it.asJsonObject.get("name")?.asString == title }?.asJsonObject
+                ?: throw IllegalArgumentException("找不到要合并的规则标题") else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
-            // 完全重复检测仅用于提示，不再阻断预览和用户确认添加。
-            val duplicateGroups = groups.mapNotNull { groupElement ->
-                runCatching {
-                    val g = groupElement.asJsonObject
-                    val activity = g.get("activityIds")
-                    val activityMatches = snap.activityId.isBlank() || activity == null ||
-                        activity.isJsonNull ||
+            val duplicateSelections = mutableListOf<String>()
+            val newRules = selectedNodes.map { node ->
+                val matches = node.toSelector()
+                val duplicateGroups = groups.mapNotNull { ge -> runCatching {
+                    val g = ge.asJsonObject; val activity = g.get("activityIds")
+                    val activityMatches = snap.activityId.isBlank() || activity == null || activity.isJsonNull ||
                         (activity.isJsonArray && activity.asJsonArray.any { it.asString == snap.activityId }) ||
                         (!activity.isJsonArray && activity.asString == snap.activityId)
-                    val hasExactRule = activityMatches &&
-                        (g.getAsJsonArray("rules") ?: JsonArray()).any { element ->
-                            val r = element.asJsonObject
-                            r.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-                                ?.asString?.trim() == matches.trim() &&
-                                (r.get("action")?.asString ?: "click") == "click"
-                        }
-                    if (hasExactRule) g.get("name")?.asString ?: "未命名规则组" else null
-                }.getOrNull()
-            }.distinct()
-
-            val rules = group?.getAsJsonArray("rules")
-            val rule = JsonObject().apply {
-                addProperty("key", rules?.mapNotNull {
-                    runCatching { it.asJsonObject.get("key")?.asInt }.getOrNull()
-                }?.maxOrNull()?.plus(1) ?: 0)
-                addProperty("matches", matches)
-                addProperty("action", "click")
-                if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
+                    val exists = activityMatches && (g.getAsJsonArray("rules") ?: JsonArray()).any { e ->
+                        val r = e.asJsonObject
+                        r.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.trim() == matches.trim() &&
+                            (r.get("action")?.asString ?: "click") == "click"
+                    }
+                    if (exists) g.get("name")?.asString ?: "未命名规则组" else null
+                }.getOrNull() }.distinct()
+                if (duplicateGroups.isNotEmpty()) duplicateSelections += "${node.displayName} → ${duplicateGroups.joinToString("、")}"
+                JsonObject().apply { addProperty("matches", matches); addProperty("action", "click"); if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl) }
             }
-            if (group == null) {
-                val newGroup = JsonObject().apply {
-                    addProperty("name", title)
-                    addProperty("enable", true)
-                    addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
-                    if (snap.activityId.isNotBlank()) addProperty("activityIds", snap.activityId)
-                    add("rules", JsonArray().apply { add(rule) })
-                }
-                groups.add(newGroup)
-            } else {
-                val currentRules = group.getAsJsonArray("rules") ?: JsonArray().also { group.add("rules", it) }
-                currentRules.add(rule)
-                if (snap.activityId.isNotBlank()) {
-                    val old = group.get("activityIds")
-                    val activities = linkedSetOf<String>()
-                    if (old != null && old.isJsonArray) old.asJsonArray.forEach { activities += it.asString }
-                    else if (old != null && !old.isJsonNull) activities += old.asString
-                    activities += snap.activityId
-                    if (activities.size == 1) group.addProperty("activityIds", activities.first())
-                    else group.add("activityIds", JsonArray().apply { activities.forEach { add(it) } })
-                }
+            val targetGroup = group ?: JsonObject().apply {
+                addProperty("name", title); addProperty("enable", true)
+                addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
+                if (snap.activityId.isNotBlank()) addProperty("activityIds", snap.activityId)
+                add("rules", JsonArray())
             }
-
+            val currentRules = targetGroup.getAsJsonArray("rules") ?: JsonArray().also { targetGroup.add("rules", it) }
+            var nextKey = (currentRules.mapNotNull { runCatching { it.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
+            newRules.forEach { rule -> rule.addProperty("key", nextKey++); currentRules.add(rule) }
+            if (group == null) groups.add(targetGroup)
+            if (group != null && snap.activityId.isNotBlank()) {
+                val old = group.get("activityIds"); val activities = linkedSetOf<String>()
+                if (old != null && old.isJsonArray) old.asJsonArray.forEach { activities += it.asString }
+                else if (old != null && !old.isJsonNull) activities += old.asString
+                activities += snap.activityId
+                if (activities.size == 1) group.addProperty("activityIds", activities.first())
+                else group.add("activityIds", JsonArray().apply { activities.forEach { add(it) } })
+            }
             val formatted = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n"
             pendingText = formatted
             preview = buildString {
-                appendLine("提交预览（尚未写入 GitHub）")
+                appendLine("批量提交预览（尚未写入 GitHub）")
                 appendLine("目标：$TARGET_REPO/$TARGET_PATH")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
                 appendLine("规则组：$title（${if (mode == "new") "新建" else "合并"}）")
+                appendLine("已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
+                selectedNodes.forEachIndexed { index, node -> appendLine("${index + 1}. ${node.displayName}"); appendLine("   选择器：${node.toSelector()}") }
                 appendLine("Activity：${snap.activityId.ifBlank { "未指定" }}")
-                appendLine("控件：${node.displayName}")
-                appendLine("选择器：$matches")
-                appendLine("动作：click")
-                appendLine("快照：${snapshotUrl ?: "无"}")
-                if (duplicateGroups.isNotEmpty()) {
-                    appendLine()
-                    appendLine("重复提示：以下规则组已存在完全相同的点击选择器：${duplicateGroups.joinToString("、")}")
-                    appendLine("已允许继续生成预览；如确认这是有意添加的重复规则，可继续提交。")
-                }
-                appendLine()
-                appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
-                appendLine("确认后才会向 GitHub 提交。")
+                appendLine("动作：click"); appendLine("快照：${snapshotUrl ?: "无"}")
+                if (duplicateSelections.isNotEmpty()) { appendLine(); appendLine("重复提示（仍允许提交，请确认）："); duplicateSelections.forEach { appendLine("• $it") } }
+                appendLine(); appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
+                appendLine("确认后一次性提交全部规则，并只触发一次主订阅构建。")
             }
-            status = if (duplicateGroups.isEmpty()) {
-                "预览已生成，请检查选择器和规则标题。"
-            } else {
-                "检测到完全重复规则，但不再强制拦截；请检查提示后自行决定是否提交。"
-            }
-        } catch (t: Throwable) {
-            error = t.message ?: "生成预览失败"
-        }
+            status = if (duplicateSelections.isEmpty()) "已生成 ${newRules.size} 条规则的批量预览，请检查后统一提交。"
+                else "已生成 ${newRules.size} 条规则的批量预览；部分选择器存在重复提示，请检查后决定是否提交。"
+        } catch (t: Throwable) { error = t.message ?: "生成预览失败" }
     }
-
     fun commitChanges() {
         val secret = token.trim()
         val content = pendingText ?: run { error = "当前没有可提交的变更"; return }
@@ -308,20 +268,28 @@ private fun SnapshotManagerScreen() {
                             }
                         }
                     }
-                    item { Text("2. 选择目标控件（${snap.nodes.size} 个可点击节点）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("2. 选择目标控件（${snap.nodes.size} 个）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { selectedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("全选") }
+                                TextButton(onClick = { selectedNodeIds = emptySet() }) { Text("清空") }
+                            }
+                        }
+                        Text("已选择 ${selectedNodeIds.size} 个控件，可同时添加多条规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
                     items(snap.nodes, key = { it.id }) { node ->
+                        val checked = node.id in selectedNodeIds
                         Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (selectedNode == node.id) MaterialTheme.colorScheme.secondaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                             modifier = Modifier.fillMaxWidth().selectable(
-                                selected = selectedNode == node.id, onClick = { selectedNode = node.id }
+                                selected = checked,
+                                onClick = { selectedNodeIds = if (checked) selectedNodeIds - node.id else selectedNodeIds + node.id }
                             )
                         ) {
                             Column(Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selectedNode == node.id, onClick = { selectedNode = node.id })
+                                    Checkbox(checked = checked, onCheckedChange = null)
                                     Column(Modifier.weight(1f)) {
                                         Text(node.displayName, fontWeight = FontWeight.SemiBold)
                                         Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall)
@@ -428,10 +396,10 @@ private fun SnapshotManagerScreen() {
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && selectedNode != null &&
+                                    enabled = !busy && snapshot != null && selectedNodeIds.isNotEmpty() &&
                                         (mode == "new" || groupNames.isNotEmpty()),
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("生成修改预览") }
+                                ) { Text(if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
                             }
                         }
                     }
