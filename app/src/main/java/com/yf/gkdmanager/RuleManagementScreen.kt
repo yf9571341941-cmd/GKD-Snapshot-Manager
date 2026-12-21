@@ -144,7 +144,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 if (pendingInfo.startsWith("从完整主订阅中排除应用")) { appList = appList.filterNot { it.second == appId }; rules = emptyList() }
                 status = "删除设置已保存，正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
-                launch { SubscriptionBuildMonitor.watch(result.first) { buildProgress = it } }
+                launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
             } catch (t: Throwable) { error = t.message ?: "提交失败" }
             finally { busy = false }
         }
