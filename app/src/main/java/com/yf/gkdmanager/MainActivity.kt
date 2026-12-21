@@ -59,7 +59,7 @@ private fun SnapshotManagerScreen() {
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
     var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
     var mode by remember { mutableStateOf("new") }
-    var newTitle by remember { mutableStateOf("其它-快照导入-弹窗关闭") }
+    var newTitle by remember { mutableStateOf("") }
     var existingTitle by remember { mutableStateOf("") }
     var groupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -394,8 +394,12 @@ private fun SnapshotManagerScreen() {
                                 }
                                 if (mode == "new") {
                                     OutlinedTextField(
-                                        newTitle, { newTitle = it }, modifier = Modifier.fillMaxWidth(),
-                                        label = { Text("新规则标题") }
+                                        value = newTitle,
+                                        onValueChange = { newTitle = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("新规则标题") },
+                                        placeholder = { Text("例如：其它-快照导入-弹窗关闭") },
+                                        singleLine = true
                                     )
                                 } else {
                                     ExposedDropdownMenuBox(
