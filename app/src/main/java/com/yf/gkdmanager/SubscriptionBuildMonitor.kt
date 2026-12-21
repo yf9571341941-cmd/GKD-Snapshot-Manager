@@ -24,11 +24,13 @@ internal object SubscriptionBuildMonitor {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    suspend fun watch(token: String, commitSha: String, onProgress: (SubscriptionBuildProgress) -> Unit) {
+    // The subscription repository is public, so monitoring uses its public Actions API.
+    // This avoids requiring users to grant additional Actions permissions to their token.
+    suspend fun watch(commitSha: String, onProgress: (SubscriptionBuildProgress) -> Unit) {
         var lastDetail = "正在等待主订阅工作流启动…"
-        for (attempt in 0 until 90) {
+        for (attempt in 0 until 30) {
             try {
-                val run = withContext(Dispatchers.IO) { findRun(token, commitSha) }
+                val run = withContext(Dispatchers.IO) { findRun(commitSha) }
                 if (run == null) {
                     onProgress(SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions 启动…"))
                 } else {
@@ -36,32 +38,35 @@ internal object SubscriptionBuildMonitor {
                     val runUrl = run.optString("html_url").takeIf { it.isNotBlank() }
                     val status = run.optString("status")
                     val conclusion = run.optString("conclusion")
-                    val jobs = withContext(Dispatchers.IO) { findJobs(token, runId) }
-                    var total = 0
-                    var completed = 0
-                    var activeStep: String? = null
-                    var failedStep: String? = null
-                    jobs.forEach { job ->
-                        val steps = job.optJSONArray("steps") ?: return@forEach
-                        for (i in 0 until steps.length()) {
-                            val step = steps.optJSONObject(i) ?: continue
-                            total++
-                            when (step.optString("status")) {
-                                "completed" -> {
-                                    completed++
-                                    if (step.optString("conclusion") == "failure") failedStep = step.optString("name")
+                    var fraction: Float? = null
+                    if (attempt % 3 == 0 || status == "completed") {
+                        val jobs = withContext(Dispatchers.IO) { findJobs(runId) }
+                        var total = 0
+                        var completed = 0
+                        var activeStep: String? = null
+                        var failedStep: String? = null
+                        jobs.forEach { job ->
+                            val steps = job.optJSONArray("steps") ?: return@forEach
+                            for (i in 0 until steps.length()) {
+                                val step = steps.optJSONObject(i) ?: continue
+                                total++
+                                when (step.optString("status")) {
+                                    "completed" -> {
+                                        completed++
+                                        if (step.optString("conclusion") == "failure") failedStep = step.optString("name")
+                                    }
+                                    "in_progress" -> activeStep = step.optString("name")
                                 }
-                                "in_progress" -> activeStep = step.optString("name")
                             }
                         }
+                        lastDetail = when {
+                            activeStep != null -> "当前步骤：$activeStep"
+                            failedStep != null -> "失败步骤：$failedStep"
+                            total > 0 -> "已完成 $completed / $total 个步骤"
+                            else -> "GitHub Actions 正在准备构建环境…"
+                        }
+                        fraction = if (total > 0) completed.toFloat() / total.toFloat() else null
                     }
-                    lastDetail = when {
-                        activeStep != null -> "当前步骤：$activeStep"
-                        failedStep != null -> "失败步骤：$failedStep"
-                        total > 0 -> "已完成 $completed / $total 个步骤"
-                        else -> "GitHub Actions 正在准备构建环境…"
-                    }
-                    val fraction = if (total > 0) completed.toFloat() / total.toFloat() else null
                     if (status == "completed") {
                         val ok = conclusion == "success"
                         onProgress(
@@ -84,13 +89,13 @@ internal object SubscriptionBuildMonitor {
             } catch (t: Throwable) {
                 onProgress(SubscriptionBuildProgress("检查构建状态时遇到网络问题", t.message ?: "稍后自动重试…"))
             }
-            delay(10_000)
+            delay(20_000)
         }
-        onProgress(SubscriptionBuildProgress("仍在等待构建", "已检查约 15 分钟但未确认结束。可稍后重新检查，或打开 GitHub Actions 查看状态。"))
+        onProgress(SubscriptionBuildProgress("仍在等待构建", "已检查约 10 分钟但未确认结束。可稍后打开 GitHub Actions 查看状态。"))
     }
 
-    private fun findRun(token: String, commitSha: String): JSONObject? {
-        val root = getJson(token, "https://api.github.com/repos/$REPO/actions/workflows/update.yml/runs?head_sha=$commitSha&per_page=10")
+    private fun findRun(commitSha: String): JSONObject? {
+        val root = getJson("https://api.github.com/repos/$REPO/actions/workflows/update.yml/runs?head_sha=$commitSha&per_page=10")
         val runs = root.optJSONArray("workflow_runs") ?: return null
         for (i in 0 until runs.length()) {
             val run = runs.optJSONObject(i) ?: continue
@@ -99,17 +104,16 @@ internal object SubscriptionBuildMonitor {
         return null
     }
 
-    private fun findJobs(token: String, runId: Long): List<JSONObject> {
-        val root = getJson(token, "https://api.github.com/repos/$REPO/actions/runs/$runId/jobs?per_page=20")
+    private fun findJobs(runId: Long): List<JSONObject> {
+        val root = getJson("https://api.github.com/repos/$REPO/actions/runs/$runId/jobs?per_page=20")
         val array = root.optJSONArray("jobs") ?: return emptyList()
         return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
     }
 
-    private fun getJson(token: String, url: String): JSONObject {
+    private fun getJson(url: String): JSONObject {
         val request = Request.Builder().url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Authorization", "Bearer $token")
             .get().build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
