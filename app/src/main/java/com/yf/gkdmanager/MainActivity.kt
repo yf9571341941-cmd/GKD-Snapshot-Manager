@@ -85,9 +85,9 @@ private fun SnapshotManagerScreen() {
                         SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
                     }
                     snapshot = parsed
-                    selectedNodeIds = setOf(parsed.nodes.firstOrNull {
+                    selectedNodeIds = (parsed.nodes.firstOrNull {
                         (it.desc.orEmpty() + " " + it.text.orEmpty() + " " + it.viewId.orEmpty()).contains("关闭", true)
-                    }?.id ?: parsed.nodes.firstOrNull()?.id ?: -1)
+                    } ?: parsed.nodes.firstOrNull())?.id?.let { setOf(it) } ?: emptySet()
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件。"
                 } catch (t: Throwable) {
                     error = t.message ?: "快照解析失败"
