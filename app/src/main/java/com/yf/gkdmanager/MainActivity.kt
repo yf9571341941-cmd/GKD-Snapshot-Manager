@@ -259,7 +259,7 @@ private fun SnapshotManagerScreen() {
                 status = "GitHub 提交成功，正在等待主订阅构建。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions…")
                 launch {
-                    SubscriptionBuildMonitor.watch(commitSha) { progress -> buildProgress = progress }
+                    SubscriptionBuildMonitor.watch(commitSha, secret) { progress -> buildProgress = progress }
                 }
             } catch (t: Throwable) {
                 error = t.message ?: "提交失败"
