@@ -137,7 +137,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text("规则管理",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
         OutlinedTextField(secret,{secret=it;onTokenChange(it)},modifier=Modifier.fillMaxWidth(),label={Text("GitHub Token")},singleLine=true)
-        Button(onClick={::load},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"处理中…" else "读取 / 刷新主订阅")}
+        Button(onClick={ { load() } },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"处理中…" else "读取 / 刷新主订阅")}
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(appList.isNotEmpty()) {
             ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}) {
