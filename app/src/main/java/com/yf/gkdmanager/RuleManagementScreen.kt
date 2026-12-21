@@ -141,7 +141,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
                 configText = body; configSha = result.second; pending = null
                 if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
-                if (pendingInfo.startsWith("从完整主订阅中排除应用")) appList = appList.filterNot { it.second == appId }
+                if (pendingInfo.startsWith("从完整主订阅中排除应用")) { appList = appList.filterNot { it.second == appId }; rules = emptyList() }
                 status = "删除设置已保存，正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
                 launch { SubscriptionBuildMonitor.watch(result.first) { buildProgress = it } }
@@ -236,10 +236,10 @@ private fun rmFingerprint(element: JsonElement): String {
 
 private fun rmCanonical(e: JsonElement): String = when {
     e.isJsonObject -> e.asJsonObject.keySet().sorted().joinToString(",", "{", "}") { k ->
-        com.google.gson.Gson().toJson(k) + ":" + rmCanonical(e.asJsonObject.get(k))
+        com.google.gson.GsonBuilder().disableHtmlEscaping().create().toJson(k) + ":" + rmCanonical(e.asJsonObject.get(k))
     }
     e.isJsonArray -> e.asJsonArray.joinToString(",", "[", "]") { rmCanonical(it) }
-    else -> e.toString()
+    else -> com.google.gson.GsonBuilder().disableHtmlEscaping().create().toJson(e)
 }
 
 private object RMApi {
