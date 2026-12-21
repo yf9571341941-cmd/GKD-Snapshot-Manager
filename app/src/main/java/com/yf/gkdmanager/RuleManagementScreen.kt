@@ -80,16 +80,16 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
 
     fun prepareDelete(rule:RMRule?) {
         try {
-            val root=JsonParser.parseString(source ?: error("请先读取订阅")).asJsonObject
+            val root=JsonParser.parseString(source ?: throw IllegalStateException("请先读取订阅")).asJsonObject
             val apps=root.getAsJsonArray("apps")
-            val app=apps.firstOrNull{it.asJsonObject.get("id")?.asString==appId}?.asJsonObject ?: error("找不到应用")
+            val app=apps.firstOrNull{it.asJsonObject.get("id")?.asString==appId}?.asJsonObject ?: throw IllegalStateException("找不到应用")
             if(rule==null){
                 apps.remove(app); pendingInfo="删除所选应用及其全部规则。"
             } else {
                 val groups=app.getAsJsonArray("groups")
                 val group=groups.get(rule.gi).asJsonObject
                 val rs=group.getAsJsonArray("rules")
-                if(rs.get(rule.ri).asJsonObject.get("matches")?.asString!=rule.matches) error("规则已变化，请重新读取")
+                if(rs.get(rule.ri).asJsonObject.get("matches")?.asString!=rule.matches) throw IllegalStateException("规则已变化，请重新读取")
                 rs.remove(rule.ri)
                 if(rs.size()==0) groups.remove(rule.gi)
                 if(groups.size()==0) apps.remove(app)
@@ -106,7 +106,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
         scope.launch {
             try {
                 val latest=withContext(Dispatchers.IO){RMApi.read(secret.trim())}
-                if(latest.second!=oldSha) error("订阅文件已被其他提交更新，请重新读取后再操作")
+                if(latest.second!=oldSha) throw IllegalStateException("订阅文件已被其他提交更新，请重新读取后再操作")
                 withContext(Dispatchers.IO){RMApi.write(secret.trim(),content,oldSha,pendingInfo)}
                 source=content; sha=null; pending=null
                 if(appId.isNotBlank()) refresh(content,appId)
