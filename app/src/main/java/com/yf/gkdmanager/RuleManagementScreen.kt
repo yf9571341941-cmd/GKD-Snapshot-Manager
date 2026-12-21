@@ -130,7 +130,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     pending?.let { AlertDialog(
         onDismissRequest={pending=null}, title={Text("删除预览")},
         text={Text("$pendingInfo\n\n目标：custom/gkd.json5\n不会修改订阅 ID、version、checkUpdateUrl。")},
-        confirmButton={TextButton(onClick={ { commit() } },enabled=!busy){Text("确认提交")}},
+        confirmButton={TextButton(onClick={commit()},enabled=!busy){Text("确认提交")}},
         dismissButton={TextButton(onClick={pending=null}){Text("取消")}}
     )}
 
