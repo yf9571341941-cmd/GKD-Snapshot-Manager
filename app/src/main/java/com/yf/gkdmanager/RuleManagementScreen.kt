@@ -32,7 +32,8 @@ private data class RMRule(val group: String, val matches: String, val key: Strin
 internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-    var secret by remember(token) { mutableStateOf(token) }
+    // 避免每次输入都因父级 token 更新而重建输入状态，导致光标跳动和退格异常。
+    var secret by remember { mutableStateOf(token) }
     var source by remember { mutableStateOf<String?>(null) }
     var configText by remember { mutableStateOf("{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}") }
     var configSha by remember { mutableStateOf<String?>(null) }
