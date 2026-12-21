@@ -2,6 +2,7 @@ package com.yf.gkdmanager
 
 import android.content.Context
 import android.net.Uri
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.util.zip.ZipInputStream
 
@@ -15,9 +16,12 @@ data class SnapshotNode(
     val visible: Boolean
 ) {
     val displayName: String
-        get() = listOfNotNull(desc?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() },
-            viewId?.substringAfterLast('/')?.takeIf { it.isNotBlank() }, className.substringAfterLast('.'))
-            .firstOrNull().orEmpty()
+        get() = listOfNotNull(
+            desc?.takeIf { it.isNotBlank() },
+            text?.takeIf { it.isNotBlank() },
+            viewId?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
+            className.substringAfterLast('.')
+        ).firstOrNull().orEmpty()
 
     fun toSelector(): String {
         val type = className.substringAfterLast('.').ifBlank { "View" }
@@ -31,7 +35,8 @@ data class SnapshotNode(
         return "@$type${parts.joinToString("")}"
     }
 
-    private fun escapeSelector(value: String) = value.replace("\\\\", "\\\\\\\\").replace("\"", "\\\\\"")
+    private fun escapeSelector(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
 data class SnapshotResult(
@@ -54,6 +59,7 @@ object SnapshotParser {
         var count = 0
         var total = 0L
         var parsed: SnapshotResult? = null
+
         context.contentResolver.openInputStream(uri).use { input ->
             requireNotNull(input) { "无法读取所选文件" }
             ZipInputStream(input).use { zip ->
@@ -65,12 +71,15 @@ object SnapshotParser {
                         break
                     }
                     if (item.isDirectory) continue
-                    val safePath = item.name.replace('\\\\', '/')
+                    val safePath = item.name.replace('\\', '/')
                     if (safePath.startsWith("/") || safePath.split("/").any { it == ".." }) {
                         warnings += "忽略不安全路径：$safePath"
                         continue
                     }
-                    if (!safePath.endsWith(".json", true) && !safePath.endsWith(".json5", true)) continue
+                    if (!safePath.endsWith(".json", true) && !safePath.endsWith(".json5", true)) {
+                        zip.closeEntry()
+                        continue
+                    }
                     val out = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
                     var entryBytes = 0L
@@ -127,6 +136,6 @@ object SnapshotParser {
         )
     }
 
-    private fun com.google.gson.JsonObject.string(key: String): String? =
+    private fun JsonObject.string(key: String): String? =
         get(key)?.takeUnless { it.isJsonNull }?.asString
 }
