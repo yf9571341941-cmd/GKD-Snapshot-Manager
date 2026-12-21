@@ -160,7 +160,8 @@ private fun SnapshotManagerScreen() {
 
             val matches = node.toSelector()
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
-            val duplicateAnywhere = groups.any { groupElement ->
+            // 完全重复检测仅用于提示，不再阻断预览和用户确认添加。
+            val duplicateGroups = groups.mapNotNull { groupElement ->
                 runCatching {
                     val g = groupElement.asJsonObject
                     val activity = g.get("activityIds")
@@ -168,19 +169,16 @@ private fun SnapshotManagerScreen() {
                         activity.isJsonNull ||
                         (activity.isJsonArray && activity.asJsonArray.any { it.asString == snap.activityId }) ||
                         (!activity.isJsonArray && activity.asString == snap.activityId)
-                    activityMatches && (g.getAsJsonArray("rules") ?: JsonArray()).any { element ->
-                        val r = element.asJsonObject
-                        r.get("matches")?.asString == matches &&
-                            (r.get("action")?.asString ?: "click") == "click"
-                    }
-                }.getOrDefault(false)
-            }
-            if (duplicateAnywhere) {
-                pendingText = null
-                preview = "检测到重复规则：\n应用：${snap.appName} (${snap.packageName})\n规则组：$title\n选择器：$matches\n\n没有生成提交内容，也不会重复写入。"
-                status = "发现重复规则，已阻止重复添加。"
-                return
-            }
+                    val hasExactRule = activityMatches &&
+                        (g.getAsJsonArray("rules") ?: JsonArray()).any { element ->
+                            val r = element.asJsonObject
+                            r.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                                ?.asString?.trim() == matches.trim() &&
+                                (r.get("action")?.asString ?: "click") == "click"
+                        }
+                    if (hasExactRule) g.get("name")?.asString ?: "未命名规则组" else null
+                }.getOrNull()
+            }.distinct()
 
             val rules = group?.getAsJsonArray("rules")
             val rule = JsonObject().apply {
@@ -226,11 +224,20 @@ private fun SnapshotManagerScreen() {
                 appendLine("选择器：$matches")
                 appendLine("动作：click")
                 appendLine("快照：${snapshotUrl ?: "无"}")
+                if (duplicateGroups.isNotEmpty()) {
+                    appendLine()
+                    appendLine("重复提示：以下规则组已存在完全相同的点击选择器：${duplicateGroups.joinToString("、")}")
+                    appendLine("已允许继续生成预览；如确认这是有意添加的重复规则，可继续提交。")
+                }
                 appendLine()
                 appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
                 appendLine("确认后才会向 GitHub 提交。")
             }
-            status = "预览已生成，请检查选择器和规则标题。"
+            status = if (duplicateGroups.isEmpty()) {
+                "预览已生成，请检查选择器和规则标题。"
+            } else {
+                "检测到完全重复规则，但不再强制拦截；请检查提示后自行决定是否提交。"
+            }
         } catch (t: Throwable) {
             error = t.message ?: "生成预览失败"
         }
