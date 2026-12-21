@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SnapshotManagerScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNode by remember { mutableStateOf<Int?>(null) }
@@ -67,6 +68,7 @@ private fun SnapshotManagerScreen() {
     var pendingText by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
     var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
     var showManager by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -242,12 +244,16 @@ private fun SnapshotManagerScreen() {
         error = null
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
+                val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
                 subscriptionText = content
                 contentSha = null
                 pendingText = null
-                preview = "提交成功。变更已写入 $TARGET_PATH。\n\n请等待主订阅仓库的 GitHub Actions 完成构建，再在 GKD 中更新订阅。"
-                status = "GitHub 提交成功。"
+                preview = "提交成功。变更已写入 $TARGET_PATH。\\n\\n正在跟踪主订阅构建进度。"
+                status = "GitHub 提交成功，正在等待主订阅构建。"
+                buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions…")
+                launch {
+                    SubscriptionBuildMonitor.watch(commitSha) { progress -> buildProgress = progress }
+                }
             } catch (t: Throwable) {
                 error = t.message ?: "提交失败"
             } finally { busy = false }
@@ -435,6 +441,23 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                 }
+                buildProgress?.let { p ->
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("主订阅构建：${p.phase}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(p.detail, style = MaterialTheme.typography.bodySmall)
+                                p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
+                                if (p.finished && p.success == true) {
+                                    Text("构建已完成，现在可以到 GKD 中更新订阅。", color = MaterialTheme.colorScheme.primary)
+                                }
+                                p.runUrl?.let { url ->
+                                    TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -468,7 +491,7 @@ private object GitHubFiles {
         }
     }
 
-    fun write(token: String, content: String, sha: String) {
+    fun write(token: String, content: String, sha: String): String {
         val payload = JSONObject()
             .put("message", "feat: import GKD snapshot rule via Snapshot Manager")
             .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
@@ -484,9 +507,9 @@ private object GitHubFiles {
             if (!response.isSuccessful) throw IllegalStateException(
                 "GitHub 提交失败 HTTP ${response.code}：${apiMessage(body)}"
             )
+            return JSONObject(body).getJSONObject("commit").getString("sha")
         }
     }
-
     private fun apiMessage(body: String): String =
         runCatching { JSONObject(body).optString("message", body.take(300)) }.getOrDefault(body.take(300))
 }
