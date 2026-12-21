@@ -30,6 +30,7 @@ private data class RMRule(val gi:Int, val ri:Int, val group:String, val matches:
 @Composable
 internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     val scope = rememberCoroutineScope()
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var secret by remember(token) { mutableStateOf(token) }
     var source by remember { mutableStateOf<String?>(null) }
     var sha by remember { mutableStateOf<String?>(null) }
@@ -44,6 +45,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     var confirmApp by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
+    var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
 
     fun refresh(text:String, id:String) {
         val root=JsonParser.parseString(text).asJsonObject
@@ -107,10 +109,14 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
             try {
                 val latest=withContext(Dispatchers.IO){RMApi.read(secret.trim())}
                 if(latest.second!=oldSha) throw IllegalStateException("订阅文件已被其他提交更新，请重新读取后再操作")
-                withContext(Dispatchers.IO){RMApi.write(secret.trim(),content,oldSha,pendingInfo)}
+                val commitSha=withContext(Dispatchers.IO){RMApi.write(secret.trim(),content,oldSha,pendingInfo)}
                 source=content; sha=null; pending=null
                 if(appId.isNotBlank()) refresh(content,appId)
-                status="删除已提交。等待主订阅 Actions 构建完成后，在 GKD 中更新订阅。"
+                status="变更已提交，正在跟踪主订阅构建状态。"
+                buildProgress=SubscriptionBuildProgress("等待构建启动","源文件已提交，正在等待 GitHub Actions…")
+                launch {
+                    SubscriptionBuildMonitor.watch(secret.trim(),commitSha) { progress -> buildProgress=progress }
+                }
             }catch(t:Throwable){error=t.message ?: "提交失败"}finally{busy=false}
         }
     }
@@ -137,7 +143,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text("规则管理",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
         OutlinedTextField(secret,{secret=it;onTokenChange(it)},modifier=Modifier.fillMaxWidth(),label={Text("GitHub Token")},singleLine=true)
-        Button(onClick={ { load() } },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"处理中…" else "读取 / 刷新主订阅")}
+        Button(onClick={ load() },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"处理中…" else "读取 / 刷新主订阅")}
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(appList.isNotEmpty()) {
             ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}) {
@@ -149,6 +155,19 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                 OutlinedButton(onClick={confirmApp=true},enabled=!busy&&rules.isNotEmpty()){Text("清理该应用全部规则")}
                 Text("${rules.size} 条规则",modifier=Modifier.padding(top=12.dp))
+            }
+        }
+        buildProgress?.let { p ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(p.phase, fontWeight=FontWeight.Bold)
+                    Text(p.detail, style=MaterialTheme.typography.bodySmall)
+                    p.fraction?.let { LinearProgressIndicator(progress={it.coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) }
+                    if (p.finished && p.success == true) Text("现在可以到 GKD 中更新订阅。", color=MaterialTheme.colorScheme.primary)
+                    p.runUrl?.let { url ->
+                        TextButton(onClick={ uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
+                    }
+                }
             }
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
@@ -181,10 +200,14 @@ private object RMApi {
             return Base64.decode(json.getString("content").replace("\n",""),Base64.DEFAULT).toString(Charsets.UTF_8) to json.getString("sha")
         }
     }
-    fun write(token:String,content:String,sha:String,info:String){
+    fun write(token:String,content:String,sha:String,info:String):String{
         val body=JSONObject().put("message","chore: $info").put("content",Base64.encodeToString(content.toByteArray(Charsets.UTF_8),Base64.NO_WRAP)).put("sha",sha)
         val req=Request.Builder().url(RM_API).header("Accept","application/vnd.github+json").header("Authorization","Bearer $token").put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-        rmHttp.newCall(req).execute().use{res->val text=res.body?.string().orEmpty();if(!res.isSuccessful)error("GitHub 提交失败 HTTP ${res.code}: ${msg(text)}")}
+        rmHttp.newCall(req).execute().use{res->
+            val text=res.body?.string().orEmpty()
+            if(!res.isSuccessful)error("GitHub 提交失败 HTTP ${res.code}: ${msg(text)}")
+            return JSONObject(text).getJSONObject("commit").getString("sha")
+        }
     }
     private fun msg(body:String)=runCatching{JSONObject(body).optString("message",body.take(200))}.getOrDefault(body.take(200))
 }
