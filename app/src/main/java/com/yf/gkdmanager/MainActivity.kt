@@ -1,0 +1,449 @@
+package com.yf.gkdmanager
+
+import android.net.Uri
+import android.os.Bundle
+import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
+private const val TARGET_PATH = "custom/gkd.json5"
+private const val API_FILE = "https://api.github.com/repos/$TARGET_REPO/contents/$TARGET_PATH"
+private val http = OkHttpClient.Builder()
+    .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS).build()
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { SnapshotManagerScreen() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SnapshotManagerScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
+    var selectedNode by remember { mutableStateOf<Int?>(null) }
+    var token by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf("new") }
+    var newTitle by remember { mutableStateOf("其它-快照导入-弹窗关闭") }
+    var existingTitle by remember { mutableStateOf("") }
+    var groupNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var subscriptionText by remember { mutableStateOf<String?>(null) }
+    var contentSha by remember { mutableStateOf<String?>(null) }
+    var pendingText by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            error = null
+            preview = null
+            pendingText = null
+            scope.launch {
+                try {
+                    val parsed = withContext(Dispatchers.IO) {
+                        SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
+                    }
+                    snapshot = parsed
+                    selectedNode = parsed.nodes.firstOrNull {
+                        (it.desc.orEmpty() + " " + it.text.orEmpty() + " " + it.viewId.orEmpty()).contains("关闭", true)
+                    }?.id ?: parsed.nodes.firstOrNull()?.id
+                    status = "快照解析成功：${parsed.nodes.size} 个可点击控件。"
+                } catch (t: Throwable) {
+                    error = t.message ?: "快照解析失败"
+                    snapshot = null
+                } finally { busy = false }
+            }
+        }
+    }
+
+    fun loadSubscription() {
+        val secret = token.trim()
+        if (secret.isBlank()) { error = "请先填写具有目标仓库 Contents: Read and write 权限的 GitHub Token。"; return }
+        busy = true
+        error = null
+        preview = null
+        pendingText = null
+        scope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) { GitHubFiles.read(secret) }
+                subscriptionText = loaded.first
+                contentSha = loaded.second
+                val root = JsonParser.parseString(loaded.first).asJsonObject
+                val app = root.getAsJsonArray("apps")?.firstOrNull {
+                    it.asJsonObject.get("id")?.asString == snapshot?.packageName
+                }?.asJsonObject
+                groupNames = app?.getAsJsonArray("groups")?.mapNotNull {
+                    runCatching { it.asJsonObject.get("name")?.asString }.getOrNull()
+                } ?: emptyList()
+                if (existingTitle !in groupNames) existingTitle = groupNames.firstOrNull().orEmpty()
+                status = "已读取主订阅 custom/gkd.json5；订阅版本字段不会被修改。"
+            } catch (t: Throwable) {
+                error = t.message ?: "读取主订阅失败"
+            } finally { busy = false }
+        }
+    }
+
+    fun buildPreview() {
+        val snap = snapshot ?: run { error = "请先导入快照"; return }
+        val node = snap.nodes.firstOrNull { it.id == selectedNode }
+            ?: run { error = "请选择一个可点击控件"; return }
+        val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
+        val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
+        if (title.isBlank()) { error = "规则标题不能为空"; return }
+        if (mode == "new" && title in groupNames) {
+            error = "该标题已存在，请选择合并模式或修改标题"
+            return
+        }
+
+        try {
+            val root = JsonParser.parseString(source).asJsonObject
+            val apps = root.getAsJsonArray("apps") ?: JsonArray().also { root.add("apps", it) }
+            val app = apps.firstOrNull { it.asJsonObject.get("id")?.asString == snap.packageName }?.asJsonObject
+                ?: JsonObject().apply {
+                    addProperty("id", snap.packageName)
+                    addProperty("name", snap.appName)
+                    add("groups", JsonArray())
+                }.also { apps.add(it) }
+            val groups = app.getAsJsonArray("groups") ?: JsonArray().also { app.add("groups", it) }
+            val group = if (mode == "merge") {
+                groups.firstOrNull { it.asJsonObject.get("name")?.asString == title }?.asJsonObject
+                    ?: throw IllegalArgumentException("找不到要合并的规则标题")
+            } else null
+
+            val matches = node.toSelector()
+            val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
+            val duplicateAnywhere = groups.any { groupElement ->
+                runCatching {
+                    val g = groupElement.asJsonObject
+                    val activity = g.get("activityIds")
+                    val activityMatches = snap.activityId.isBlank() || activity == null ||
+                        activity.isJsonNull ||
+                        (activity.isJsonArray && activity.asJsonArray.any { it.asString == snap.activityId }) ||
+                        (!activity.isJsonArray && activity.asString == snap.activityId)
+                    activityMatches && (g.getAsJsonArray("rules") ?: JsonArray()).any { element ->
+                        val r = element.asJsonObject
+                        r.get("matches")?.asString == matches &&
+                            (r.get("action")?.asString ?: "click") == "click"
+                    }
+                }.getOrDefault(false)
+            }
+            if (duplicateAnywhere) {
+                pendingText = null
+                preview = "检测到重复规则：\n应用：${snap.appName} (${snap.packageName})\n规则组：$title\n选择器：$matches\n\n没有生成提交内容，也不会重复写入。"
+                status = "发现重复规则，已阻止重复添加。"
+                return
+            }
+
+            val rules = group?.getAsJsonArray("rules")
+            val rule = JsonObject().apply {
+                addProperty("key", rules?.mapNotNull {
+                    runCatching { it.asJsonObject.get("key")?.asInt }.getOrNull()
+                }?.maxOrNull()?.plus(1) ?: 0)
+                addProperty("matches", matches)
+                addProperty("action", "click")
+                if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
+            }
+            if (group == null) {
+                val newGroup = JsonObject().apply {
+                    addProperty("name", title)
+                    addProperty("enable", true)
+                    addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
+                    if (snap.activityId.isNotBlank()) addProperty("activityIds", snap.activityId)
+                    add("rules", JsonArray().apply { add(rule) })
+                }
+                groups.add(newGroup)
+            } else {
+                val currentRules = group.getAsJsonArray("rules") ?: JsonArray().also { group.add("rules", it) }
+                currentRules.add(rule)
+                if (snap.activityId.isNotBlank()) {
+                    val old = group.get("activityIds")
+                    val activities = linkedSetOf<String>()
+                    if (old != null && old.isJsonArray) old.asJsonArray.forEach { activities += it.asString }
+                    else if (old != null && !old.isJsonNull) activities += old.asString
+                    activities += snap.activityId
+                    if (activities.size == 1) group.addProperty("activityIds", activities.first())
+                    else group.add("activityIds", JsonArray().apply { activities.forEach { add(it) } })
+                }
+            }
+
+            val formatted = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n"
+            pendingText = formatted
+            preview = buildString {
+                appendLine("提交预览（尚未写入 GitHub）")
+                appendLine("目标：$TARGET_REPO/$TARGET_PATH")
+                appendLine("应用：${snap.appName} (${snap.packageName})")
+                appendLine("规则组：$title（${if (mode == "new") "新建" else "合并"}）")
+                appendLine("Activity：${snap.activityId.ifBlank { "未指定" }}")
+                appendLine("控件：${node.displayName}")
+                appendLine("选择器：$matches")
+                appendLine("动作：click")
+                appendLine("快照：${snapshotUrl ?: "无"}")
+                appendLine()
+                appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
+                appendLine("确认后才会向 GitHub 提交。")
+            }
+            status = "预览已生成，请检查选择器和规则标题。"
+        } catch (t: Throwable) {
+            error = t.message ?: "生成预览失败"
+        }
+    }
+
+    fun commitChanges() {
+        val secret = token.trim()
+        val content = pendingText ?: run { error = "当前没有可提交的变更"; return }
+        val sha = contentSha ?: run { error = "缺少文件 SHA，请重新读取主订阅"; return }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
+                subscriptionText = content
+                contentSha = null
+                pendingText = null
+                preview = "提交成功。变更已写入 $TARGET_PATH。\n\n请等待主订阅仓库的 GitHub Actions 完成构建，再在 GKD 中更新订阅。"
+                status = "GitHub 提交成功。"
+            } catch (t: Throwable) {
+                error = t.message ?: "提交失败"
+            } finally { busy = false }
+        }
+    }
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
+        Scaffold(topBar = { TopAppBar(title = { Text("GKD 快照管理器", fontWeight = FontWeight.Bold) }) }) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    Card {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("1. 导入快照", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("选择 GKD 导出的 ZIP，解析应用信息、Activity 和控件节点。")
+                            Button(
+                                onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                                enabled = !busy, modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.CloudUpload, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("选择 GKD 快照 ZIP")
+                            }
+                            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+                snapshot?.let { snap ->
+                    item {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("快照识别", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text("${snap.appName} · ${snap.packageName}")
+                                Text("Activity：${snap.activityId.ifBlank { "未提供" }}", style = MaterialTheme.typography.bodySmall)
+                                Text("快照 ID：${snap.snapshotId ?: "未提供"}", style = MaterialTheme.typography.bodySmall)
+                                Text("选择真正需要点击的控件；不要选择广告图片主体。", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    item { Text("2. 选择目标控件（${snap.nodes.size} 个可点击节点）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                    items(snap.nodes, key = { it.id }) { node ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selectedNode == node.id) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth().selectable(
+                                selected = selectedNode == node.id, onClick = { selectedNode = node.id }
+                            )
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selectedNode == node.id, onClick = { selectedNode = node.id })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(node.displayName, fontWeight = FontWeight.SemiBold)
+                                        Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                Text("ID：${node.viewId ?: "无"}", style = MaterialTheme.typography.bodySmall)
+                                if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
+                                if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
+                                Text("选择器：${node.toSelector()}", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("3. 连接主订阅仓库", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("需要 GitHub Fine-grained Token，并授予目标仓库 Contents: Read and write。Token 只保留在当前运行内存中。")
+                            OutlinedTextField(
+                                value = token, onValueChange = { token = it }, modifier = Modifier.fillMaxWidth(),
+                                label = { Text("GitHub Token") }, singleLine = true,
+                                visualTransformation = PasswordVisualTransformation()
+                            )
+                            Button(
+                                onClick = { loadSubscription() }, enabled = !busy && snapshot != null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("读取主订阅规则") }
+                            Text("仓库：$TARGET_REPO", style = MaterialTheme.typography.bodySmall)
+                            Text("文件：$TARGET_PATH", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (subscriptionText != null) {
+                    item {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("4. 规则标题", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(mode == "new", { mode = "new" }); Text("新建独立标题")
+                                    Spacer(Modifier.width(14.dp))
+                                    RadioButton(mode == "merge", { mode = "merge" }); Text("合并到现有标题")
+                                }
+                                if (mode == "new") {
+                                    OutlinedTextField(
+                                        newTitle, { newTitle = it }, modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("新规则标题") }
+                                    )
+                                } else {
+                                    ExposedDropdownMenuBox(
+                                        expanded = menuExpanded, onExpandedChange = { menuExpanded = it }
+                                    ) {
+                                        OutlinedTextField(
+                                            value = existingTitle, onValueChange = {}, readOnly = true,
+                                            label = { Text("选择已有规则标题") },
+                                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                                        )
+                                        ExposedDropdownMenu(
+                                            expanded = menuExpanded, onDismissRequest = { menuExpanded = false }
+                                        ) {
+                                            groupNames.forEach { name ->
+                                                DropdownMenuItem(text = { Text(name) }, onClick = {
+                                                    existingTitle = name
+                                                    menuExpanded = false
+                                                })
+                                            }
+                                        }
+                                    }
+                                    if (groupNames.isEmpty()) Text(
+                                        "该应用没有已有规则组，请改用新建标题。",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                Button(
+                                    onClick = { buildPreview() },
+                                    enabled = !busy && snapshot != null && selectedNode != null &&
+                                        (mode == "new" || groupNames.isNotEmpty()),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("生成修改预览") }
+                            }
+                        }
+                    }
+                }
+                preview?.let { text ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("5. 检查并确认", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(text, style = MaterialTheme.typography.bodySmall)
+                                if (pendingText != null) {
+                                    Button(
+                                        onClick = { commitChanges() }, enabled = !busy,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(if (busy) "正在提交…" else "确认并提交到 GitHub") }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+                item {
+                    Text(
+                        "提交只写入自定义规则源文件；主订阅构建仍由原仓库 GitHub Actions 负责。",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+private object GitHubFiles {
+    fun read(token: String): Pair<String, String> {
+        val request = Request.Builder().url(API_FILE)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", "Bearer $token").get().build()
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IllegalStateException(
+                "GitHub 读取失败 HTTP ${response.code}：${apiMessage(body)}"
+            )
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
+        }
+    }
+
+    fun write(token: String, content: String, sha: String) {
+        val payload = JSONObject()
+            .put("message", "feat: import GKD snapshot rule via Snapshot Manager")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            .put("sha", sha)
+        val request = Request.Builder().url(API_FILE)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", "Bearer $token")
+            .put(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IllegalStateException(
+                "GitHub 提交失败 HTTP ${response.code}：${apiMessage(body)}"
+            )
+        }
+    }
+
+    private fun apiMessage(body: String): String =
+        runCatching { JSONObject(body).optString("message", body.take(300)) }.getOrDefault(body.take(300))
+}
