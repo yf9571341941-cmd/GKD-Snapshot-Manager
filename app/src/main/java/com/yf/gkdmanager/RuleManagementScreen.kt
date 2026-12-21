@@ -103,7 +103,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
                 if (appId.isNotBlank()) refresh(dist, configText, appId) else rules = emptyList()
                 onTokenChange(secret)
-                status = "已读取完整主订阅：§{appList.size} 个可管理应用。当前应用 §{rules.size} 条规则。"
+                status = "已读取完整主订阅：${appList.size} 个可管理应用。当前应用 ${rules.size} 条规则。"
             } catch (t: Throwable) { error = t.message ?: "读取完整主订阅失败" }
             finally { busy = false }
         }
@@ -116,7 +116,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 val a = cfg.optJSONArray("excludedApps") ?: JSONArray()
                 if ((0 until a.length()).none { a.optString(it) == appId }) a.put(appId)
                 cfg.put("excludedApps", a)
-                pendingInfo = "从完整主订阅中排除应用：§{appList.firstOrNull { it.second == appId }?.first ?: appId}（§{appId}）及其全部规则。"
+                pendingInfo = "从完整主订阅中排除应用：${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
             } else {
                 val a = cfg.optJSONArray("excludedRules") ?: JSONArray()
                 val exists = (0 until a.length()).any { i ->
@@ -125,7 +125,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 }
                 if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", rule.group).put("fingerprint", rule.fingerprint))
                 cfg.put("excludedRules", a)
-                pendingInfo = "从「§{rule.group}」中排除规则：§{rule.matches}"
+                pendingInfo = "从「${rule.group}」中排除规则：${rule.matches}"
             }
             pending = cfg.toString(2) + "\n"
         } catch (t: Throwable) { error = t.message ?: "无法生成删除预览" }
@@ -152,7 +152,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
 
     confirmRule?.let { r ->
         AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("删除这条规则？") },
-            text = { Text("§{r.group}\n§{r.matches}\n\n此操作会写入持久化排除配置，上游更新后也不会自动恢复。") },
+            text = { Text("${r.group}\n${r.matches}\n\n此操作会写入持久化排除配置，上游更新后也不会自动恢复。") },
             confirmButton = { TextButton(onClick = { prepareDelete(r); confirmRule = null }) { Text("继续") } },
             dismissButton = { TextButton(onClick = { confirmRule = null }) { Text("取消") } })
     }
@@ -162,7 +162,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         dismissButton = { TextButton(onClick = { confirmApp = false }) { Text("取消") } })
     pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
-            text = { Text("§{pendingInfo}\n\n写入：management/exclusions.json\n不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
+            text = { Text("${pendingInfo}\n\n写入：management/exclusions.json\n不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
             confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
     }
@@ -175,9 +175,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         if (appList.isNotEmpty()) {
             ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                 OutlinedTextField(
-                    value = appSearch.ifBlank { appList.firstOrNull { it.second == appId }?.let { "§{it.first} · §{it.second}" } ?: "" },
+                    value = appSearch.ifBlank { appList.firstOrNull { it.second == appId }?.let { "${it.first} · ${it.second}" } ?: "" },
                     onValueChange = { appSearch = it; expanded = true },
-                    label = { Text("搜索 / 选择应用（§{appList.size} 个）") },
+                    label = { Text("搜索 / 选择应用（${appList.size} 个）") },
                     modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true
                 )
                 ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -191,7 +191,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("排除该应用全部规则") }
-                Text("§{rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
+                Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
             }
         }
         buildProgress?.let { p ->
@@ -208,11 +208,11 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
         if (source != null && rules.isEmpty()) Text("该应用没有可管理的规则，或规则已被排除。")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rules, key = { "§{it.group}-§{it.key}-§{it.fingerprint}" }) { r ->
+            items(rules, key = { "${it.group}-${it.key}-${it.fingerprint}" }) { r ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(r.group, fontWeight = FontWeight.SemiBold)
-                        Text("Key §{r.key}", style = MaterialTheme.typography.labelSmall)
+                        Text("Key ${r.key}", style = MaterialTheme.typography.labelSmall)
                         Text(r.matches, style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { confirmRule = r }, enabled = !busy) { Text("删除此规则") }
@@ -247,7 +247,7 @@ private object RMApi {
         val req = Request.Builder().url(RM_DIST).get().build()
         rmHttp.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("完整主订阅读取失败 HTTP §{res.code}")
+            if (!res.isSuccessful) error("完整主订阅读取失败 HTTP ${res.code}")
             return body
         }
     }
@@ -257,7 +257,7 @@ private object RMApi {
         rmHttp.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (res.code == 404) return "{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}" to null
-            if (!res.isSuccessful) error("管理配置读取失败 HTTP §{res.code}: §{msg(body)}")
+            if (!res.isSuccessful) error("管理配置读取失败 HTTP ${res.code}: ${msg(body)}")
             val json = JSONObject(body)
             val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
             return raw.toString(Charsets.UTF_8) to json.getString("sha")
@@ -272,7 +272,7 @@ private object RMApi {
             .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         rmHttp.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("管理配置提交失败 HTTP §{res.code}: §{msg(text)}")
+            if (!res.isSuccessful) error("管理配置提交失败 HTTP ${res.code}: ${msg(text)}")
             val json = JSONObject(text)
             return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
         }
