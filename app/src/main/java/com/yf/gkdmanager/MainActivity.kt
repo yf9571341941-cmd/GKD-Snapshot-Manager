@@ -55,7 +55,8 @@ private fun SnapshotManagerScreen() {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNode by remember { mutableStateOf<Int?>(null) }
-    var token by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
+    var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
     var mode by remember { mutableStateOf("new") }
     var newTitle by remember { mutableStateOf("其它-快照导入-弹窗关闭") }
     var existingTitle by remember { mutableStateOf("") }
@@ -113,7 +114,14 @@ private fun SnapshotManagerScreen() {
                     runCatching { it.asJsonObject.get("name")?.asString }.getOrNull()
                 } ?: emptyList()
                 if (existingTitle !in groupNames) existingTitle = groupNames.firstOrNull().orEmpty()
-                status = "已读取主订阅 custom/gkd.json5；订阅版本字段不会被修改。"
+                val tokenSaveNote = if (rememberToken) {
+                    runCatching { TokenVault.save(context, secret) }
+                        .fold({ "；Token 已在本机加密保存。" }, { "；本次读取成功，但本机加密保存失败，请检查设备安全存储。" })
+                } else {
+                    TokenVault.clear(context)
+                    ""
+                }
+                status = "已读取主订阅 custom/gkd.json5；订阅版本字段不会被修改。$tokenSaveNote"
             } catch (t: Throwable) {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
@@ -246,7 +254,7 @@ private fun SnapshotManagerScreen() {
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
-        Scaffold(topBar = { TopAppBar(title = { Text("GKD 快照管理器", fontWeight = FontWeight.Bold) }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text("规则添加", fontWeight = FontWeight.Bold) }) }) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
@@ -312,16 +320,44 @@ private fun SnapshotManagerScreen() {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("3. 连接主订阅仓库", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("需要 GitHub Fine-grained Token，并授予目标仓库 Contents: Read and write。Token 只保留在当前运行内存中。")
+                            Text("需要 GitHub Fine-grained Token，并授予目标仓库 Contents: Read and write。勾选后会使用 Android Keystore 在本机加密保存。")
                             OutlinedTextField(
                                 value = token, onValueChange = { token = it }, modifier = Modifier.fillMaxWidth(),
                                 label = { Text("GitHub Token") }, singleLine = true,
                                 visualTransformation = PasswordVisualTransformation()
                             )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = rememberToken,
+                                    onCheckedChange = { checked ->
+                                        rememberToken = checked
+                                        if (!checked) TokenVault.clear(context)
+                                    }
+                                )
+                                Text("记住 Token（本机加密保存）")
+                            }
                             Button(
                                 onClick = { loadSubscription() }, enabled = !busy && snapshot != null,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("读取主订阅规则") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        TokenVault.clear(context)
+                                        token = ""
+                                        rememberToken = false
+                                        status = "已清除本机保存的 Token，请重新输入。"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("清除已保存 Token") }
+                                OutlinedButton(
+                                    onClick = { token = ""; TokenVault.clear(context); rememberToken = false },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("更换 Token") }
+                            }
                             Text("仓库：$TARGET_REPO", style = MaterialTheme.typography.bodySmall)
                             Text("文件：$TARGET_PATH", style = MaterialTheme.typography.bodySmall)
                         }
