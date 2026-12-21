@@ -68,6 +68,7 @@ private fun SnapshotManagerScreen() {
     var preview by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
+    var showManager by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -254,7 +255,10 @@ private fun SnapshotManagerScreen() {
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
-        Scaffold(topBar = { TopAppBar(title = { Text("规则添加", fontWeight = FontWeight.Bold) }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text(if (showManager) "规则管理" else "规则添加", fontWeight = FontWeight.Bold) }, actions = { TextButton(onClick = { showManager = !showManager }) { Text(if (showManager) "规则添加" else "规则管理") } }) }) { padding ->
+            if (showManager) {
+                RuleManagementScreen(token = token, onTokenChange = { token = it })
+            } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
@@ -439,6 +443,7 @@ private fun SnapshotManagerScreen() {
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
+            }
             }
         }
     }
