@@ -137,7 +137,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         scope.launch {
             try {
                 val latest = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
-                if (latest.second != configSha) error("管理配置已被其他操作更新，请重新读取后再操作。")
+                if (latest.second != configSha) throw IllegalStateException("管理配置已被其他操作更新，请重新读取后再操作。")
                 val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
                 configText = body; configSha = result.second; pending = null
                 if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
