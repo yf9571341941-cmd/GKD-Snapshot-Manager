@@ -175,9 +175,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         if (appList.isNotEmpty()) {
             ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                 OutlinedTextField(
-                    value = appSearch.ifBlank { appList.firstOrNull { it.second == appId }?.let { "${it.first} · ${it.second}" } ?: "" },
+                    value = appSearch,
                     onValueChange = { appSearch = it; expanded = true },
-                    label = { Text("搜索 / 选择应用（${appList.size} 个）") },
+                    label = { Text("搜索应用（共 ${appList.size} 个）") },
+                    placeholder = { Text("输入应用名称或包名") },
                     modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true
                 )
                 ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
