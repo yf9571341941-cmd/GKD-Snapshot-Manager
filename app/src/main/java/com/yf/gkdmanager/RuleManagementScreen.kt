@@ -9,9 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.google.gson.GsonBuilder
-import com.google.gson.JsonArray
-import com.google.gson.JsonParser
+import com.google.gson.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,169 +17,205 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/custom/gkd.json5"
-private val rmHttp = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-private data class RMRule(val gi:Int, val ri:Int, val group:String, val matches:String, val key:String)
+private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
+private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
+private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+private data class RMRule(val group: String, val matches: String, val key: String, val fingerprint: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
+internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var secret by remember(token) { mutableStateOf(token) }
     var source by remember { mutableStateOf<String?>(null) }
-    var sha by remember { mutableStateOf<String?>(null) }
+    var configText by remember { mutableStateOf("{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}") }
+    var configSha by remember { mutableStateOf<String?>(null) }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var appId by remember { mutableStateOf("") }
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
+    var appSearch by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf("读取主订阅后，选择应用并管理规则。") }
+    var status by remember { mutableStateOf("读取完整主订阅后，可按应用管理规则。") }
     var confirmRule by remember { mutableStateOf<RMRule?>(null) }
     var confirmApp by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
 
-    fun refresh(text:String, id:String) {
-        val root=JsonParser.parseString(text).asJsonObject
-        val app=root.getAsJsonArray("apps")?.firstOrNull { it.asJsonObject.get("id")?.asString==id }?.asJsonObject
-        rules=buildList {
-            (app?.getAsJsonArray("groups") ?: JsonArray()).forEachIndexed { gi, ge ->
-                val g=ge.asJsonObject
-                (g.getAsJsonArray("rules") ?: JsonArray()).forEachIndexed { ri,re ->
-                    val r=re.asJsonObject
-                    add(RMRule(gi,ri,g.get("name")?.asString ?: "未命名规则",r.get("matches")?.asString ?: "(无 matches)",r.get("key")?.toString() ?: ri.toString()))
+    fun refresh(text: String, config: String, id: String) {
+        val root = JsonParser.parseString(text).asJsonObject
+        val cfg = JSONObject(config)
+        val excludedGroups = cfg.optJSONArray("excludedGroups") ?: JSONArray()
+        val excludedRules = cfg.optJSONArray("excludedRules") ?: JSONArray()
+        val app = root.getAsJsonArray("apps")?.firstOrNull { it.asJsonObject.get("id")?.asString == id }?.asJsonObject
+        rules = buildList {
+            (app?.getAsJsonArray("groups") ?: JsonArray()).forEach { ge ->
+                val group = ge.asJsonObject
+                val groupName = group.get("name")?.asString ?: "未命名规则组"
+                val groupHidden = (0 until excludedGroups.length()).any { i ->
+                    val x = excludedGroups.optJSONObject(i)
+                    x?.optString("appId") == id && x.optString("groupName") == groupName
+                }
+                if (groupHidden) return@forEach
+                (group.getAsJsonArray("rules") ?: JsonArray()).forEach { re ->
+                    val fp = rmFingerprint(re)
+                    val hidden = (0 until excludedRules.length()).any { i ->
+                        val x = excludedRules.optJSONObject(i)
+                        x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
+                    }
+                    if (!hidden) {
+                        val rule = re.asJsonObject
+                        val matches = rule.get("matches")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
+                            ?: rule.get("anyMatches")?.toString() ?: "(无 matches)"
+                        add(RMRule(groupName, matches, rule.get("key")?.toString() ?: "—", fp))
+                    }
                 }
             }
         }
     }
 
     fun load() {
-        if(secret.isBlank()){error="请填写 GitHub Token";return}
-        busy=true; error=null
+        if (secret.isBlank()) { error = "请填写 GitHub Token"; return }
+        busy = true; error = null
         scope.launch {
             try {
-                val pair=withContext(Dispatchers.IO){RMApi.read(secret.trim())}
-                val root=JsonParser.parseString(pair.first).asJsonObject
-                appList=(root.getAsJsonArray("apps") ?: JsonArray()).mapNotNull {
-                    runCatching { val a=it.asJsonObject; a.get("name")?.asString.orEmpty().ifBlank { a.get("id").asString } to a.get("id").asString }.getOrNull()
-                }.sortedBy{it.first.lowercase()}
-                source=pair.first; sha=pair.second
-                if(appId !in appList.map{it.second}) appId=appList.firstOrNull()?.second.orEmpty()
-                if(appId.isNotBlank()) refresh(pair.first,appId) else rules=emptyList()
+                val dist = withContext(Dispatchers.IO) { RMApi.readDist() }
+                val cfg = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
+                val root = JsonParser.parseString(dist).asJsonObject
+                val hiddenApps = JSONObject(cfg.first).optJSONArray("excludedApps") ?: JSONArray()
+                appList = (root.getAsJsonArray("apps") ?: JsonArray()).mapNotNull { e ->
+                    runCatching {
+                        val a = e.asJsonObject
+                        val id = a.get("id").asString
+                        if ((0 until hiddenApps.length()).any { hiddenApps.optString(it) == id }) null
+                        else (a.get("name")?.asString?.takeIf { it.isNotBlank() } ?: id) to id
+                    }.getOrNull()
+                }.sortedBy { it.first.lowercase() }
+                source = dist; configText = cfg.first; configSha = cfg.second
+                if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
+                if (appId.isNotBlank()) refresh(dist, configText, appId) else rules = emptyList()
                 onTokenChange(secret)
-                status="已读取 ${appList.size} 个应用，当前应用 ${rules.size} 条规则。"
-            } catch(t:Throwable){error=t.message ?: "读取失败"} finally{busy=false}
+                status = "已读取完整主订阅：§{appList.size} 个可管理应用。当前应用 §{rules.size} 条规则。"
+            } catch (t: Throwable) { error = t.message ?: "读取完整主订阅失败" }
+            finally { busy = false }
         }
     }
 
-    fun prepareDelete(rule:RMRule?) {
+    fun prepareDelete(rule: RMRule?) {
         try {
-            val root=JsonParser.parseString(source ?: throw IllegalStateException("请先读取订阅")).asJsonObject
-            val apps=root.getAsJsonArray("apps")
-            val app=apps.firstOrNull{it.asJsonObject.get("id")?.asString==appId}?.asJsonObject ?: throw IllegalStateException("找不到应用")
-            if(rule==null){
-                apps.remove(app); pendingInfo="删除所选应用及其全部规则。"
+            val cfg = JSONObject(configText)
+            if (rule == null) {
+                val a = cfg.optJSONArray("excludedApps") ?: JSONArray()
+                if ((0 until a.length()).none { a.optString(it) == appId }) a.put(appId)
+                cfg.put("excludedApps", a)
+                pendingInfo = "从完整主订阅中排除应用：§{appList.firstOrNull { it.second == appId }?.first ?: appId}（§{appId}）及其全部规则。"
             } else {
-                val groups=app.getAsJsonArray("groups")
-                val group=groups.get(rule.gi).asJsonObject
-                val rs=group.getAsJsonArray("rules")
-                if(rs.get(rule.ri).asJsonObject.get("matches")?.asString!=rule.matches) throw IllegalStateException("规则已变化，请重新读取")
-                rs.remove(rule.ri)
-                if(rs.size()==0) groups.remove(rule.gi)
-                if(groups.size()==0) apps.remove(app)
-                pendingInfo="删除规则组「${rule.group}」中的：${rule.matches}"
+                val a = cfg.optJSONArray("excludedRules") ?: JSONArray()
+                val exists = (0 until a.length()).any { i ->
+                    val x = a.optJSONObject(i)
+                    x?.optString("appId") == appId && x.optString("groupName") == rule.group && x.optString("fingerprint") == rule.fingerprint
+                }
+                if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", rule.group).put("fingerprint", rule.fingerprint))
+                cfg.put("excludedRules", a)
+                pendingInfo = "从「§{rule.group}」中排除规则：§{rule.matches}"
             }
-            pending=GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root)+"\n"
-        } catch(t:Throwable){error=t.message ?: "无法生成删除预览"}
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成删除预览" }
     }
 
     fun commit() {
-        val content=pending ?: return
-        val oldSha=sha ?: run{error="请重新读取订阅";return}
-        busy=true; error=null
+        val body = pending ?: return
+        busy = true; error = null
         scope.launch {
             try {
-                val latest=withContext(Dispatchers.IO){RMApi.read(secret.trim())}
-                if(latest.second!=oldSha) throw IllegalStateException("订阅文件已被其他提交更新，请重新读取后再操作")
-                val commitSha=withContext(Dispatchers.IO){RMApi.write(secret.trim(),content,oldSha,pendingInfo)}
-                source=content; sha=null; pending=null
-                if(appId.isNotBlank()) refresh(content,appId)
-                status="变更已提交，正在跟踪主订阅构建状态。"
-                buildProgress=SubscriptionBuildProgress("等待构建启动","源文件已提交，正在等待 GitHub Actions…")
-                launch {
-                    SubscriptionBuildMonitor.watch(commitSha) { progress -> buildProgress=progress }
-                }
-            }catch(t:Throwable){error=t.message ?: "提交失败"}finally{busy=false}
+                val latest = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
+                if (latest.second != configSha) error("管理配置已被其他操作更新，请重新读取后再操作。")
+                val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
+                configText = body; configSha = result.second; pending = null
+                if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
+                if (pendingInfo.startsWith("从完整主订阅中排除应用")) appList = appList.filterNot { it.second == appId }
+                status = "删除设置已保存，正在重新生成完整主订阅。"
+                buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
+                launch { SubscriptionBuildMonitor.watch(result.first) { buildProgress = it } }
+            } catch (t: Throwable) { error = t.message ?: "提交失败" }
+            finally { busy = false }
         }
     }
 
-    confirmRule?.let { r -> AlertDialog(
-        onDismissRequest={confirmRule=null}, title={Text("删除这条规则？")},
-        text={Text("${r.group}\n${r.matches}\n\n只删除当前选中的规则。")},
-        confirmButton={TextButton(onClick={prepareDelete(r);confirmRule=null}){Text("继续")}},
-        dismissButton={TextButton(onClick={confirmRule=null}){Text("取消")}}
-    )}
-    if(confirmApp) AlertDialog(
-        onDismissRequest={confirmApp=false}, title={Text("清理该应用全部规则？")},
-        text={Text("将删除所选应用下的全部规则组和规则，不影响其他应用。")},
-        confirmButton={TextButton(onClick={prepareDelete(null);confirmApp=false}){Text("继续")}},
-        dismissButton={TextButton(onClick={confirmApp=false}){Text("取消")}}
-    )
-    pending?.let { AlertDialog(
-        onDismissRequest={pending=null}, title={Text("删除预览")},
-        text={Text("$pendingInfo\n\n目标：custom/gkd.json5\n不会修改订阅 ID、version、checkUpdateUrl。")},
-        confirmButton={TextButton(onClick={commit()},enabled=!busy){Text("确认提交")}},
-        dismissButton={TextButton(onClick={pending=null}){Text("取消")}}
-    )}
+    confirmRule?.let { r ->
+        AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("删除这条规则？") },
+            text = { Text("§{r.group}\n§{r.matches}\n\n此操作会写入持久化排除配置，上游更新后也不会自动恢复。") },
+            confirmButton = { TextButton(onClick = { prepareDelete(r); confirmRule = null }) { Text("继续") } },
+            dismissButton = { TextButton(onClick = { confirmRule = null }) { Text("取消") } })
+    }
+    if (confirmApp) AlertDialog(onDismissRequest = { confirmApp = false }, title = { Text("排除该应用及全部规则？") },
+        text = { Text("将该应用从完整主订阅中排除。此操作只记录管理排除配置，不修改上游订阅源。") },
+        confirmButton = { TextButton(onClick = { prepareDelete(null); confirmApp = false }) { Text("继续") } },
+        dismissButton = { TextButton(onClick = { confirmApp = false }) { Text("取消") } })
+    pending?.let {
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
+            text = { Text("§{pendingInfo}\n\n写入：management/exclusions.json\n不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
+            confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
+    }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("规则管理",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-        OutlinedTextField(secret,{secret=it;onTokenChange(it)},modifier=Modifier.fillMaxWidth(),label={Text("GitHub Token")},singleLine=true)
-        Button(onClick={ load() },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(busy)"处理中…" else "读取 / 刷新主订阅")}
-        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(appList.isNotEmpty()) {
-            ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}) {
-                OutlinedTextField(appList.firstOrNull{it.second==appId}?.first ?: "选择应用",{},readOnly=true,label={Text("选择应用")},modifier=Modifier.menuAnchor().fillMaxWidth())
-                ExposedDropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
-                    appList.forEach{(name,id)->DropdownMenuItem(text={Text("$name · $id")},onClick={appId=id;source?.let{refresh(it,id)};expanded=false})}
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("规则管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
+        Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (appList.isNotEmpty()) {
+            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                OutlinedTextField(
+                    value = appSearch.ifBlank { appList.firstOrNull { it.second == appId }?.let { "§{it.first} · §{it.second}" } ?: "" },
+                    onValueChange = { appSearch = it; expanded = true },
+                    label = { Text("搜索 / 选择应用（§{appList.size} 个）") },
+                    modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true
+                )
+                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    appList.filter { appSearch.isBlank() || it.first.contains(appSearch, true) || it.second.contains(appSearch, true) }
+                        .take(100).forEach { (name, id) ->
+                            DropdownMenuItem(text = { Text("$name · $id") }, onClick = {
+                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id) }; expanded = false
+                            })
+                        }
                 }
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                OutlinedButton(onClick={confirmApp=true},enabled=!busy&&rules.isNotEmpty()){Text("清理该应用全部规则")}
-                Text("${rules.size} 条规则",modifier=Modifier.padding(top=12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("排除该应用全部规则") }
+                Text("§{rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
             }
         }
         buildProgress?.let { p ->
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(p.phase, fontWeight=FontWeight.Bold)
-                    Text(p.detail, style=MaterialTheme.typography.bodySmall)
-                    p.fraction?.let { LinearProgressIndicator(progress={it.coerceIn(0f,1f)}, modifier=Modifier.fillMaxWidth()) }
-                    if (p.finished && p.success == true) Text("现在可以到 GKD 中更新订阅。", color=MaterialTheme.colorScheme.primary)
-                    p.runUrl?.let { url ->
-                        TextButton(onClick={ uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
-                    }
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(p.phase, fontWeight = FontWeight.Bold); Text(p.detail, style = MaterialTheme.typography.bodySmall)
+                    p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
+                    if (p.finished && p.success == true) Text("完整主订阅已重新生成，现在可以到 GKD 中更新订阅。", color = MaterialTheme.colorScheme.primary)
+                    p.runUrl?.let { TextButton(onClick = { uriHandler.openUri(it) }) { Text("查看 GitHub 构建详情") } }
                 }
             }
         }
-        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-        Text(status,color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
-        if(source!=null&&rules.isEmpty()) Text("该应用没有规则。")
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            items(rules,key={"${it.gi}-${it.ri}-${it.key}"}){r->
-                Card(Modifier.fillMaxWidth()){
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+        if (source != null && rules.isEmpty()) Text("该应用没有可管理的规则，或规则已被排除。")
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(rules, key = { "§{it.group}-§{it.key}-§{it.fingerprint}" }) { r ->
+                Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text(r.group,fontWeight=FontWeight.SemiBold)
-                        Text("Key ${r.key}",style=MaterialTheme.typography.labelSmall)
-                        Text(r.matches,style=MaterialTheme.typography.bodySmall)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                            TextButton(onClick={confirmRule=r},enabled=!busy){Text("删除此规则")}
+                        Text(r.group, fontWeight = FontWeight.SemiBold)
+                        Text("Key §{r.key}", style = MaterialTheme.typography.labelSmall)
+                        Text(r.matches, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { confirmRule = r }, enabled = !busy) { Text("删除此规则") }
                         }
                     }
                 }
@@ -190,24 +224,58 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
     }
 }
 
+private fun rmFingerprint(element: JsonElement): String {
+    val behavior = if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+        JsonObject().apply { addProperty("matches", element.asString.trim()) }
+    } else element.asJsonObject.deepCopy().apply {
+        listOf("key", "name", "desc", "snapshotUrls", "excludeSnapshotUrls", "exampleUrls").forEach { remove(it) }
+    }
+    val bytes = MessageDigest.getInstance("SHA-256").digest(rmCanonical(behavior).toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it) }
+}
+
+private fun rmCanonical(e: JsonElement): String = when {
+    e.isJsonObject -> e.asJsonObject.keySet().sorted().joinToString(",", "{", "}") { k ->
+        com.google.gson.Gson().toJson(k) + ":" + rmCanonical(e.asJsonObject.get(k))
+    }
+    e.isJsonArray -> e.asJsonArray.joinToString(",", "[", "]") { rmCanonical(it) }
+    else -> e.toString()
+}
+
 private object RMApi {
-    fun read(token:String):Pair<String,String>{
-        val req=Request.Builder().url(RM_API).header("Accept","application/vnd.github+json").header("Authorization","Bearer $token").get().build()
-        rmHttp.newCall(req).execute().use{res->
-            val body=res.body?.string().orEmpty()
-            if(!res.isSuccessful) error("GitHub 读取失败 HTTP ${res.code}: ${msg(body)}")
-            val json=JSONObject(body)
-            return Base64.decode(json.getString("content").replace("\n",""),Base64.DEFAULT).toString(Charsets.UTF_8) to json.getString("sha")
+    fun readDist(): String {
+        val req = Request.Builder().url(RM_DIST).get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("完整主订阅读取失败 HTTP §{res.code}")
+            return body
         }
     }
-    fun write(token:String,content:String,sha:String,info:String):String{
-        val body=JSONObject().put("message","chore: $info").put("content",Base64.encodeToString(content.toByteArray(Charsets.UTF_8),Base64.NO_WRAP)).put("sha",sha)
-        val req=Request.Builder().url(RM_API).header("Accept","application/vnd.github+json").header("Authorization","Bearer $token").put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-        rmHttp.newCall(req).execute().use{res->
-            val text=res.body?.string().orEmpty()
-            if(!res.isSuccessful)error("GitHub 提交失败 HTTP ${res.code}: ${msg(text)}")
-            return JSONObject(text).getJSONObject("commit").getString("sha")
+    fun readConfig(token: String): Pair<String, String?> {
+        val req = Request.Builder().url(RM_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token").get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code == 404) return "{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}" to null
+            if (!res.isSuccessful) error("管理配置读取失败 HTTP §{res.code}: §{msg(body)}")
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
         }
     }
-    private fun msg(body:String)=runCatching{JSONObject(body).optString("message",body.take(200))}.getOrDefault(body.take(200))
+    fun write(token: String, content: String, sha: String?, info: String): Pair<String, String> {
+        val body = JSONObject().put("message", "chore: rule manager - $info")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val req = Request.Builder().url(RM_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        rmHttp.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("管理配置提交失败 HTTP §{res.code}: §{msg(text)}")
+            val json = JSONObject(text)
+            return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
+        }
+    }
+    private fun msg(body: String) = runCatching { JSONObject(body).optString("message", body.take(200)) }.getOrDefault(body.take(200))
 }
