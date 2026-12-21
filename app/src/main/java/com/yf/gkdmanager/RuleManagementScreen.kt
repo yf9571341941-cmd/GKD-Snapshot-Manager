@@ -115,7 +115,7 @@ internal fun RuleManagementScreen(token:String, onTokenChange:(String)->Unit) {
                 status="变更已提交，正在跟踪主订阅构建状态。"
                 buildProgress=SubscriptionBuildProgress("等待构建启动","源文件已提交，正在等待 GitHub Actions…")
                 launch {
-                    SubscriptionBuildMonitor.watch(secret.trim(),commitSha) { progress -> buildProgress=progress }
+                    SubscriptionBuildMonitor.watch(commitSha) { progress -> buildProgress=progress }
                 }
             }catch(t:Throwable){error=t.message ?: "提交失败"}finally{busy=false}
         }
