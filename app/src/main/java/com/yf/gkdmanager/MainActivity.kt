@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit
 
 private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
 private const val TARGET_PATH = "custom/gkd.json5"
+private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
 private const val API_FILE = "https://api.github.com/repos/$TARGET_REPO/contents/$TARGET_PATH"
 private val http = OkHttpClient.Builder()
     .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
@@ -67,6 +68,8 @@ private fun SnapshotManagerScreen() {
     var groupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var subscriptionText by remember { mutableStateOf<String?>(null) }
+    var publishedSubscriptionText by remember { mutableStateOf<String?>(null) }
+    var groupSourceNote by remember { mutableStateOf("尚未读取已发布订阅。") }
     var contentSha by remember { mutableStateOf<String?>(null) }
     var pendingText by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
@@ -114,13 +117,45 @@ private fun SnapshotManagerScreen() {
                 val loaded = withContext(Dispatchers.IO) { GitHubFiles.read(secret) }
                 subscriptionText = loaded.first
                 contentSha = loaded.second
-                val root = JsonParser.parseString(loaded.first).asJsonObject
-                val app = root.getAsJsonArray("apps")?.firstOrNull {
+                // GKD 展示的是 dist 完整整合订阅；custom 文件只包含用户自定义规则。
+                // 先读取 dist 作为已有标题目录，再合并 custom 中尚未发布的标题。
+                val publishedText = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val request = Request.Builder().url(PUBLISHED_DIST).get().build()
+                        http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+                            .newCall(request).execute().use { response ->
+                                val body = response.body?.string().orEmpty()
+                                if (!response.isSuccessful) {
+                                    throw IllegalStateException("读取已发布订阅失败 HTTP ${response.code}")
+                                }
+                                body
+                            }
+                    }
+                }.getOrNull()
+                publishedSubscriptionText = publishedText
+                val customRoot = JsonParser.parseString(loaded.first).asJsonObject
+                val customApp = customRoot.getAsJsonArray("apps")?.firstOrNull {
                     it.asJsonObject.get("id")?.asString == snapshot?.packageName
                 }?.asJsonObject
-                groupNames = app?.getAsJsonArray("groups")?.mapNotNull {
+                val customNames = customApp?.getAsJsonArray("groups")?.mapNotNull {
                     runCatching { it.asJsonObject.get("name")?.asString }.getOrNull()
                 } ?: emptyList()
+                val publishedApp = publishedText?.let { text ->
+                    runCatching {
+                        JsonParser.parseString(text).asJsonObject.getAsJsonArray("apps")?.firstOrNull {
+                            it.asJsonObject.get("id")?.asString == snapshot?.packageName
+                        }?.asJsonObject
+                    }.getOrNull()
+                }
+                val publishedNames = publishedApp?.getAsJsonArray("groups")?.mapNotNull {
+                    runCatching { it.asJsonObject.get("name")?.asString }.getOrNull()
+                } ?: emptyList()
+                groupNames = (publishedNames + customNames).filter { it.isNotBlank() }.distinct()
+                groupSourceNote = if (publishedText != null) {
+                    "标题目录来自已发布 dist 完整订阅，并补充 custom 自定义标题。"
+                } else {
+                    "未能读取 dist 完整订阅；当前仅显示 custom 自定义标题，请检查网络后重新读取。"
+                }
                 if (existingTitle !in groupNames) existingTitle = groupNames.firstOrNull().orEmpty()
                 val tokenSaveNote = if (rememberToken) {
                     runCatching { TokenVault.save(context, secret) }
@@ -129,7 +164,7 @@ private fun SnapshotManagerScreen() {
                     TokenVault.clear(context)
                     ""
                 }
-                status = "已读取主订阅 custom/gkd.json5；订阅版本字段不会被修改。$tokenSaveNote"
+                status = "已读取主订阅 custom/gkd.json5；${groupSourceNote} 订阅 ID、version、checkUpdateUrl 不会被修改。$tokenSaveNote"
             } catch (t: Throwable) {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
@@ -152,8 +187,11 @@ private fun SnapshotManagerScreen() {
             val app = apps.firstOrNull { it.asJsonObject.get("id")?.asString == snap.packageName }?.asJsonObject
                 ?: JsonObject().apply { addProperty("id", snap.packageName); addProperty("name", snap.appName); add("groups", JsonArray()) }.also { apps.add(it) }
             val groups = app.getAsJsonArray("groups") ?: JsonArray().also { app.add("groups", it) }
-            val group = if (mode == "merge") groups.firstOrNull { it.asJsonObject.get("name")?.asString == title }?.asJsonObject
-                ?: throw IllegalArgumentException("找不到要合并的规则标题") else null
+            // 已发布标题可能只存在于 dist，不存在于 custom。
+            // 此时在 custom 中创建同包名、同标题的补充组，由订阅整合器按 appId + groupName 合并。
+            val group = if (mode == "merge") groups.firstOrNull {
+                it.asJsonObject.get("name")?.asString == title
+            }?.asJsonObject else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
             val selectorChecks = selectedNodes.associateWith { it.bestSelector(snap.allNodes) }
@@ -191,8 +229,16 @@ private fun SnapshotManagerScreen() {
                 JsonObject().apply { addProperty("matches", matches); addProperty("action", "click"); if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl) }
             }
             val targetGroup = group ?: JsonObject().apply {
-                addProperty("name", title); addProperty("enable", true)
-                addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
+                addProperty("name", title)
+                addProperty("enable", true)
+                addProperty(
+                    "desc",
+                    if (mode == "merge") {
+                        "向已发布整合订阅中的同应用同名规则组追加快照规则；原有上游规则由订阅整合流程保留。"
+                    } else {
+                        "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。"
+                    }
+                )
                 if (snap.activityId.isNotBlank()) addProperty("activityIds", snap.activityId)
                 add("rules", JsonArray())
             }
@@ -214,7 +260,10 @@ private fun SnapshotManagerScreen() {
                 appendLine("批量提交预览（尚未写入 GitHub）")
                 appendLine("目标：$TARGET_REPO/$TARGET_PATH")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
-                appendLine("规则组：$title（${if (mode == "new") "新建" else "合并"}）")
+                appendLine("规则组：$title（${if (mode == "new") "新建" else if (group == null) "向已发布同名组追加" else "合并到自定义组"}）")
+                if (mode == "merge" && group == null) {
+                    appendLine("合并说明：该标题存在于 dist 完整订阅，但尚未写入 custom；本次仅新增同应用、同标题的自定义补充组，主订阅整合时按应用包名和组名归并。")
+                }
                 appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
@@ -421,10 +470,11 @@ private fun SnapshotManagerScreen() {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("4. 规则标题", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(groupSourceNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(mode == "new", { mode = "new" }); Text("新建独立标题")
                                     Spacer(Modifier.width(14.dp))
-                                    RadioButton(mode == "merge", { mode = "merge" }); Text("合并到现有标题")
+                                    RadioButton(mode == "merge", { mode = "merge" }); Text("强制选择已有标题并合并")
                                 }
                                 if (mode == "new") {
                                     OutlinedTextField(
@@ -456,7 +506,7 @@ private fun SnapshotManagerScreen() {
                                         }
                                     }
                                     if (groupNames.isEmpty()) Text(
-                                        "该应用没有已有规则组，请改用新建标题。",
+                                        "完整订阅中也没有读取到该应用的规则组。可以重新读取订阅，或新建标题。",
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
