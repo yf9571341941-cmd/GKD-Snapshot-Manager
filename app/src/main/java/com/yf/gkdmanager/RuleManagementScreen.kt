@@ -2,8 +2,8 @@ package com.yf.gkdmanager
 
 import android.util.Base64
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -55,6 +55,8 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var confirmRule by remember { mutableStateOf<RMRule?>(null) }
     var confirmApp by remember { mutableStateOf(false) }
     var confirmGroup by remember { mutableStateOf<String?>(null) }
+    var expandedGroup by remember { mutableStateOf<String?>(null) }
+    var selectedRuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
@@ -262,6 +264,35 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             pending = cfg.toString(2) + "\n"
         } catch (t: Throwable) { error = t.message ?: "无法生成变更预览" }
     }
+    fun prepareChangeMany(items: List<RMRule>, permanent: Boolean) {
+        if (items.isEmpty()) { error = "请先选择规则"; return }
+        try {
+            val cfg = JSONObject(configText)
+            val field = if (permanent) "deletedRules" else "excludedRules"
+            val a = cfg.optJSONArray(field) ?: JSONArray()
+            var added = 0
+            items.forEach { rule ->
+                val exists = (0 until a.length()).any { i ->
+                    val x = a.optJSONObject(i)
+                    x?.optString("appId") == appId && x.optString("groupName") == rule.group &&
+                        x.optString("fingerprint") == rule.fingerprint
+                }
+                if (!exists) {
+                    a.put(JSONObject().put("appId", appId).put("groupName", rule.group)
+                        .put("fingerprint", rule.fingerprint))
+                    added++
+                }
+            }
+            cfg.put(field, a)
+            pendingInfo = (if (permanent) "永久删除所选规则" else "排除所选规则") +
+                "：${items.size} 条（新增记录 ${added} 条）\n" +
+                items.take(8).joinToString("\n") { "• ${it.group} · ${it.matches.take(100)}" } +
+                if (items.size > 8) "\n……另有 ${items.size - 8} 条" else ""
+            pending = cfg.toString(2) + "\n"
+            selectedRuleIds = emptySet()
+        } catch (t: Throwable) { error = t.message ?: "无法生成批量规则变更预览" }
+    }
+
     fun commit() {
         val body = pending ?: return
         busy = true; error = null
@@ -317,7 +348,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("规则管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
         Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
@@ -383,14 +414,70 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
             }
             if (groups.isNotEmpty()) {
-                Text("规则组", fontWeight = FontWeight.Bold)
-                groups.forEach { group ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text(group.name, fontWeight = FontWeight.Medium)
-                            Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
+                Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
+                if (selectedRuleIds.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("已选择 ${selectedRuleIds.size} 条规则", fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, false)
+                                }, enabled = !busy) { Text("排除所选") }
+                                TextButton(onClick = {
+                                    prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, true)
+                                }, enabled = !busy) { Text("永久删除所选") }
+                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空选择") }
+                            }
                         }
-                        TextButton(onClick = { confirmGroup = group.name }, enabled = !busy) { Text("排除 / 删除") }
+                    }
+                }
+                groups.forEach { group ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(group.name, fontWeight = FontWeight.Medium)
+                                    Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(onClick = {
+                                    expandedGroup = if (expandedGroup == group.name) null else group.name
+                                }, enabled = !busy) { Text(if (expandedGroup == group.name) "收起规则" else "查看规则") }
+                                TextButton(onClick = { confirmGroup = group.name }, enabled = !busy) { Text("排除 / 删除") }
+                            }
+                            if (expandedGroup == group.name) {
+                                val groupRules = rules.filter { it.group == group.name }
+                                val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
+                                    TextButton(onClick = {
+                                        selectedRuleIds = if (groupIds.all { it in selectedRuleIds }) selectedRuleIds - groupIds
+                                            else selectedRuleIds + groupIds
+                                    }, enabled = !busy) {
+                                        Text(if (groupIds.all { it in selectedRuleIds }) "取消全选" else "全选本组")
+                                    }
+                                }
+                                groupRules.forEachIndexed { index, rule ->
+                                    if (index > 0) HorizontalDivider()
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                                        Checkbox(
+                                            checked = "${rule.group}|${rule.fingerprint}" in selectedRuleIds,
+                                            onCheckedChange = { checked ->
+                                                val id = "${rule.group}|${rule.fingerprint}"
+                                                selectedRuleIds = if (checked) selectedRuleIds + id else selectedRuleIds - id
+                                            },
+                                            enabled = !busy
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("规则 ${index + 1} · Key ${rule.key}", fontWeight = FontWeight.Medium)
+                                            Text(rule.matches, style = MaterialTheme.typography.bodySmall)
+                                            Text("指纹：${rule.fingerprint.take(16)}", style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        TextButton(onClick = { confirmRule = rule }, enabled = !busy) { Text("管理") }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -408,20 +495,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
         if (source != null && rules.isEmpty()) Text("该应用没有可管理的规则，或规则已被排除。")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rules, key = { "${it.group}-${it.key}-${it.fingerprint}" }) { r ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(r.group, fontWeight = FontWeight.SemiBold)
-                        Text("Key ${r.key}", style = MaterialTheme.typography.labelSmall)
-                        Text(r.matches, style = MaterialTheme.typography.bodySmall)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { confirmRule = r }, enabled = !busy) { Text("排除 / 删除") }
-                        }
-                    }
-                }
-            }
-        }
+
     }
 }
 
