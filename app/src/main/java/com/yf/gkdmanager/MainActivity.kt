@@ -56,6 +56,8 @@ private fun SnapshotManagerScreen() {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var coordinateMode by remember { mutableStateOf(false) }
+    var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
     var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
     var mode by remember { mutableStateOf("new") }
@@ -87,6 +89,8 @@ private fun SnapshotManagerScreen() {
                     snapshot = parsed
                     // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
                     selectedNodeIds = emptySet()
+                    coordinatePoint = null
+                    coordinateMode = false
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
                 } catch (t: Throwable) {
                     error = t.message ?: "快照解析失败"
@@ -133,7 +137,9 @@ private fun SnapshotManagerScreen() {
     fun buildPreview() {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
-        if (selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
+        if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
+        if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
+        if (coordinateMode && snap.allNodes.isEmpty()) { error = "该快照没有任何可匹配的无障碍节点。GKD 坐标动作仍需要一个规则匹配节点作为触发条件，当前无法生成可靠的自动触发规则。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
         if (title.isBlank()) { error = "规则标题不能为空"; return }
@@ -149,7 +155,22 @@ private fun SnapshotManagerScreen() {
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
             val selectorChecks = selectedNodes.associateWith { it.bestSelector(snap.allNodes) }
-            val newRules = selectedNodes.map { node ->
+            val newRules = if (coordinateMode) {
+                val point = requireNotNull(coordinatePoint)
+                val anchor = snap.allNodes.firstOrNull { it.parentId == null } ?: snap.allNodes.first()
+                val px = (point.x * 10000f).toInt() / 10000f
+                val py = (point.y * 10000f).toInt() / 10000f
+                listOf(JsonObject().apply {
+                    addProperty("matches", anchor.toSelector())
+                    addProperty("matchRoot", true)
+                    addProperty("action", "clickCenter")
+                    add("position", JsonObject().apply {
+                        addProperty("x", "screenWidth*$px")
+                        addProperty("y", "screenHeight*$py")
+                    })
+                    if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
+                })
+            } else selectedNodes.map { node ->
                 val matches = selectorChecks[node]?.first ?: node.toSelector()
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
                     val g = ge.asJsonObject; val activity = g.get("activityIds")
@@ -191,8 +212,15 @@ private fun SnapshotManagerScreen() {
                 appendLine("目标：$TARGET_REPO/$TARGET_PATH")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
                 appendLine("规则组：$title（${if (mode == "new") "新建" else "合并"}）")
-                appendLine("已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
-                selectedNodes.forEachIndexed { index, node ->
+                appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
+                if (coordinateMode) {
+                    val point = requireNotNull(coordinatePoint)
+                    val anchor = snap.allNodes.firstOrNull { it.parentId == null } ?: snap.allNodes.first()
+                    appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
+                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${anchor.toSelector()}")
+                    appendLine("动作：clickCenter + position；matchRoot=true")
+                    appendLine("注意：坐标点击仍依赖锚点节点触发；若应用完全不暴露任何可匹配节点，此规则无法自动触发。请在实机验证屏幕缩放及系统栏偏移。")
+                } else selectedNodes.forEachIndexed { index, node ->
                     val check = selectorChecks[node] ?: (node.toSelector() to 0)
                     appendLine("${index + 1}. ${node.displayName} · node ${node.id}")
                     appendLine("   选择器：${check.first}")
@@ -200,7 +228,8 @@ private fun SnapshotManagerScreen() {
                     appendLine("   坐标：${node.bounds ?: "无"}；父节点：${node.parentId ?: "未知"}；子节点：${node.childCount}")
                 }
                 appendLine("Activity：${snap.activityId.ifBlank { "未指定" }}")
-                appendLine("动作：click"); appendLine("快照：${snapshotUrl ?: "无"}")
+                if (!coordinateMode) appendLine("动作：click")
+                appendLine("快照：${snapshotUrl ?: "无"}")
                 if (duplicateSelections.isNotEmpty()) { appendLine(); appendLine("重复提示（仍允许提交，请确认）："); duplicateSelections.forEach { appendLine("• $it") } }
                 if (selectorChecks.values.any { it.second != 1 }) appendLine("注意：至少一个选择器在本快照中无法唯一匹配。请回到截图检查，避免误点。")
                 appendLine(); appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
@@ -280,18 +309,26 @@ private fun SnapshotManagerScreen() {
                         SnapshotVisualPicker(
                             snapshot = snap,
                             selectedNodeIds = selectedNodeIds,
-                            onSelectionChange = { selectedNodeIds = it }
+                            onSelectionChange = { selectedNodeIds = it },
+                            coordinateMode = coordinateMode,
+                            coordinatePoint = coordinatePoint,
+                            onCoordinateChange = { coordinatePoint = it }
                         )
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("2. 控件列表（${snap.nodes.size} 个，可辅助选择）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("2. 控件选择模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(onClick = { selectedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("全选") }
                                 TextButton(onClick = { selectedNodeIds = emptySet() }) { Text("清空") }
                             }
                         }
-                        Text("已选择 ${selectedNodeIds.size} 个控件，可同时添加多条规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(selected = !coordinateMode, onClick = { coordinateMode = false; coordinatePoint = null }, label = { Text("无障碍节点模式") })
+                            Spacer(Modifier.width(8.dp))
+                            FilterChip(selected = coordinateMode, onClick = { coordinateMode = true; selectedNodeIds = emptySet() }, label = { Text("坐标强制点击") })
+                        }
+                        Text(if (coordinateMode) "在上方截图点选目标位置。坐标按屏幕宽高比例保存；需至少有一个可匹配节点作为触发锚点。" else "已选择 ${selectedNodeIds.size} 个控件，可同时添加多条规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     items(snap.nodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
@@ -416,10 +453,10 @@ private fun SnapshotManagerScreen() {
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && selectedNodeIds.isNotEmpty() &&
+                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && snapshot?.allNodes?.isNotEmpty() == true else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || groupNames.isNotEmpty()),
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text(if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
+                                ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
                             }
                         }
                     }
