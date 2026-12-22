@@ -111,8 +111,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         val cfg = JSONObject(config)
         val hiddenApps = cfg.optJSONArray("excludedApps") ?: JSONArray()
         val deletedApps = cfg.optJSONArray("deletedApps") ?: JSONArray()
-        val hiddenIds = ((0 until hiddenApps.length()).map { hiddenApps.optString(it) } +
-            (0 until deletedApps.length()).map { deletedApps.optString(it) }).filter { it.isNotBlank() }.toSet()
+        val excludedIds = (0 until hiddenApps.length()).map { hiddenApps.optString(it) }.filter { it.isNotBlank() }.toSet()
+        val hiddenIds = (excludedIds + (0 until deletedApps.length()).map { deletedApps.optString(it) })
+            .filter { it.isNotBlank() }.toSet()
         val allApps = (root.getAsJsonArray("apps") ?: JsonArray()).mapNotNull { e ->
             runCatching {
                 val a = e.asJsonObject
@@ -121,7 +122,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 name to id
             }.getOrNull()
         }
-        excludedApps = allApps.filter { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
+        excludedApps = allApps.filter { it.second in excludedIds }.sortedBy { it.first.lowercase() }
         appList = allApps.filterNot { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
         excludedGroups = (cfg.optJSONArray("excludedGroups") ?: JSONArray()).let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { RMExcludedGroup(it.optString("appId"), it.optString("groupName")) } }
