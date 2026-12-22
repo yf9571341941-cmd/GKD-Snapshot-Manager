@@ -157,7 +157,8 @@ private fun SnapshotManagerScreen() {
             val selectorChecks = selectedNodes.associateWith { it.bestSelector(snap.allNodes) }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
-                val anchor = snap.allNodes.firstOrNull { it.parentId == null } ?: snap.allNodes.first()
+                val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                    ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                 val px = (point.x * 10000f).toInt() / 10000f
                 val py = (point.y * 10000f).toInt() / 10000f
                 listOf(JsonObject().apply {
@@ -215,7 +216,8 @@ private fun SnapshotManagerScreen() {
                 appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
-                    val anchor = snap.allNodes.firstOrNull { it.parentId == null } ?: snap.allNodes.first()
+                    val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                    ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
                     appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${anchor.toSelector()}")
                     appendLine("动作：clickCenter + position；matchRoot=true")
