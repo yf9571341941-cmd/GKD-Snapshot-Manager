@@ -143,7 +143,9 @@ object SnapshotParser {
                     desc = attr.string("desc") ?: attr.string("contentDescription"),
                     clickable = attr.bool("clickable") ?: false,
                     visible = attr.bool("visibleToUser") ?: true,
-                    bounds = parseBounds(attr.get("bounds") ?: node.get("bounds")),
+                    bounds = parseBounds(attr.get("bounds") ?: node.get("bounds"))
+                        ?: parseBounds(attr)
+                        ?: parseBounds(node),
                     parentId = node.int("parentId") ?: node.int("parent"),
                     childCount = node.int("childCount") ?: node.getAsJsonArray("children")?.size() ?: 0,
                     longClickable = attr.bool("longClickable") ?: false,
@@ -166,11 +168,11 @@ object SnapshotParser {
             val o = element.asJsonObject
             val l = o.int("left") ?: o.int("x"); val t = o.int("top") ?: o.int("y")
             val r = o.int("right"); val b = o.int("bottom")
-            if (l != null && t != null && r != null && b != null) return NodeBounds(l, t, r, b)
+            if (l != null && t != null && r != null && b != null && r > l && b > t) return NodeBounds(l, t, r, b)
         }
         val value = runCatching { element.asString }.getOrNull() ?: element.toString()
         val nums = Regex("-?\\d+").findAll(value).map { it.value.toInt() }.toList()
-        return if (nums.size >= 4) NodeBounds(nums[0], nums[1], nums[2], nums[3]) else null
+        return if (nums.size >= 4 && nums[2] > nums[0] && nums[3] > nums[1]) NodeBounds(nums[0], nums[1], nums[2], nums[3]) else null
     }
 
     private fun JsonObject.string(key: String): String? =
