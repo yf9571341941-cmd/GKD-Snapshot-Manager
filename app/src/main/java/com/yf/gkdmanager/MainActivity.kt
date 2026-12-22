@@ -85,10 +85,9 @@ private fun SnapshotManagerScreen() {
                         SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
                     }
                     snapshot = parsed
-                    selectedNodeIds = (parsed.nodes.firstOrNull {
-                        (it.desc.orEmpty() + " " + it.text.orEmpty() + " " + it.viewId.orEmpty()).contains("关闭", true)
-                    } ?: parsed.nodes.firstOrNull())?.id?.let { setOf(it) } ?: emptySet()
-                    status = "快照解析成功：${parsed.nodes.size} 个可点击控件。"
+                    // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
+                    selectedNodeIds = emptySet()
+                    status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
                 } catch (t: Throwable) {
                     error = t.message ?: "快照解析失败"
                     snapshot = null
@@ -149,8 +148,9 @@ private fun SnapshotManagerScreen() {
                 ?: throw IllegalArgumentException("找不到要合并的规则标题") else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
+            val selectorChecks = selectedNodes.associateWith { it.bestSelector(snap.allNodes) }
             val newRules = selectedNodes.map { node ->
-                val matches = node.toSelector()
+                val matches = selectorChecks[node]?.first ?: node.toSelector()
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
                     val g = ge.asJsonObject; val activity = g.get("activityIds")
                     val activityMatches = snap.activityId.isBlank() || activity == null || activity.isJsonNull ||
@@ -192,11 +192,19 @@ private fun SnapshotManagerScreen() {
                 appendLine("应用：${snap.appName} (${snap.packageName})")
                 appendLine("规则组：$title（${if (mode == "new") "新建" else "合并"}）")
                 appendLine("已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
-                selectedNodes.forEachIndexed { index, node -> appendLine("${index + 1}. ${node.displayName}"); appendLine("   选择器：${node.toSelector()}") }
+                selectedNodes.forEachIndexed { index, node ->
+                    val check = selectorChecks[node] ?: (node.toSelector() to 0)
+                    appendLine("${index + 1}. ${node.displayName} · node ${node.id}")
+                    appendLine("   选择器：${check.first}")
+                    appendLine("   快照内匹配数：${check.second}${if (check.second == 1) "（唯一）" else "（有歧义，建议人工检查）"}")
+                    appendLine("   坐标：${node.bounds ?: "无"}；父节点：${node.parentId ?: "未知"}；子节点：${node.childCount}")
+                }
                 appendLine("Activity：${snap.activityId.ifBlank { "未指定" }}")
                 appendLine("动作：click"); appendLine("快照：${snapshotUrl ?: "无"}")
                 if (duplicateSelections.isNotEmpty()) { appendLine(); appendLine("重复提示（仍允许提交，请确认）："); duplicateSelections.forEach { appendLine("• $it") } }
+                if (selectorChecks.values.any { it.second != 1 }) appendLine("注意：至少一个选择器在本快照中无法唯一匹配。请回到截图检查，避免误点。")
                 appendLine(); appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
+                appendLine("快照内匹配测试不等于 GKD 实机运行测试；构建完成后仍需在 GKD 更新订阅并验证实际触发。")
                 appendLine("确认后一次性提交全部规则，并只触发一次主订阅构建。")
             }
             status = if (duplicateSelections.isEmpty()) "已生成 ${newRules.size} 条规则的批量预览，请检查后统一提交。"
@@ -269,8 +277,15 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                     item {
+                        SnapshotVisualPicker(
+                            snapshot = snap,
+                            selectedNodeIds = selectedNodeIds,
+                            onSelectionChange = { selectedNodeIds = it }
+                        )
+                    }
+                    item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("2. 选择目标控件（${snap.nodes.size} 个）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("2. 控件列表（${snap.nodes.size} 个，可辅助选择）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(onClick = { selectedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("全选") }
                                 TextButton(onClick = { selectedNodeIds = emptySet() }) { Text("清空") }
@@ -298,7 +313,12 @@ private fun SnapshotManagerScreen() {
                                 Text("ID：${node.viewId ?: "无"}", style = MaterialTheme.typography.bodySmall)
                                 if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
                                 if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
-                                Text("选择器：${node.toSelector()}", style = MaterialTheme.typography.labelSmall)
+                                Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
+                                Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
+                                val selectorCheck = node.bestSelector(snap.allNodes)
+                                Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
+                                Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
+                                    color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -428,7 +448,7 @@ private fun SnapshotManagerScreen() {
                                 Text(p.detail, style = MaterialTheme.typography.bodySmall)
                                 p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
                                 if (p.finished && p.success == true) {
-                                    Text("构建已完成，现在可以到 GKD 中更新订阅。", color = MaterialTheme.colorScheme.primary)
+                                    Text("GitHub Actions 构建已完成。请到 GKD 更新订阅；实际加载和点击效果仍需在 GKD 中验证。", color = MaterialTheme.colorScheme.primary)
                                 }
                                 p.runUrl?.let { url ->
                                     TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
