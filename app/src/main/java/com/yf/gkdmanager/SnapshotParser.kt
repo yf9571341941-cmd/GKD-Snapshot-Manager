@@ -29,11 +29,11 @@ data class SnapshotNode(
     fun selectorCandidates(): List<String> {
         val type = className.substringAfterLast('.').ifBlank { "View" }
         val result = linkedSetOf<String>()
-        viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"\${escape(it)}\"]" }
-        desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"\${escape(it)}\"]" }
-        text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"\${escape(it)}\"]" }
+        viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
+        desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
+        text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
         if (clickable) result += "@$type[clickable=true]"
-        bounds?.let { result += "@$type[clickable=true][bounds=\"\${it.left}, \${it.top}, \${it.right}, \${it.bottom}\"]" }
+        bounds?.let { result += "@$type[clickable=true][bounds=\"${it.left}, ${it.top}, ${it.right}, ${it.bottom}\"]" }
         return result.toList()
     }
 
