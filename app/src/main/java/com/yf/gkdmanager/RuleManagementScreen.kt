@@ -26,6 +26,9 @@ private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD
 private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
 private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
 private data class RMRule(val group: String, val matches: String, val key: String, val fingerprint: String)
+private data class RMGroup(val name: String, val count: Int)
+private data class RMExcludedGroup(val appId: String, val groupName: String)
+private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +42,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var configSha by remember { mutableStateOf<String?>(null) }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var excludedApps by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
+    var excludedGroups by remember { mutableStateOf<List<RMExcludedGroup>>(emptyList()) }
+    var excludedRules by remember { mutableStateOf<List<RMExcludedRule>>(emptyList()) }
+    var groups by remember { mutableStateOf<List<RMGroup>>(emptyList()) }
     var appId by remember { mutableStateOf("") }
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
@@ -48,6 +54,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var status by remember { mutableStateOf("读取完整主订阅后，可按应用管理规则。") }
     var confirmRule by remember { mutableStateOf<RMRule?>(null) }
     var confirmApp by remember { mutableStateOf(false) }
+    var confirmGroup by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
@@ -55,18 +62,19 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     fun refresh(text: String, config: String, id: String) {
         val root = JsonParser.parseString(text).asJsonObject
         val cfg = JSONObject(config)
-        val excludedGroups = cfg.optJSONArray("excludedGroups") ?: JSONArray()
-        val excludedRules = cfg.optJSONArray("excludedRules") ?: JSONArray()
+        val hiddenGroups = cfg.optJSONArray("excludedGroups") ?: JSONArray()
+        val hiddenRules = cfg.optJSONArray("excludedRules") ?: JSONArray()
         val deletedApps = cfg.optJSONArray("deletedApps") ?: JSONArray()
         val deletedGroups = cfg.optJSONArray("deletedGroups") ?: JSONArray()
         val deletedRules = cfg.optJSONArray("deletedRules") ?: JSONArray()
         val app = root.getAsJsonArray("apps")?.firstOrNull { it.asJsonObject.get("id")?.asString == id }?.asJsonObject
+        val visibleGroups = mutableListOf<RMGroup>()
         rules = buildList {
             (app?.getAsJsonArray("groups") ?: JsonArray()).forEach { ge ->
                 val group = ge.asJsonObject
                 val groupName = group.get("name")?.asString ?: "未命名规则组"
-                val groupHidden = (0 until excludedGroups.length()).any { i ->
-                    val x = excludedGroups.optJSONObject(i)
+                val groupHidden = (0 until hiddenGroups.length()).any { i ->
+                    val x = hiddenGroups.optJSONObject(i)
                     x?.optString("appId") == id && x.optString("groupName") == groupName
                 }
                 val groupDeleted = (0 until deletedGroups.length()).any { i ->
@@ -74,7 +82,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     x?.optString("appId") == id && x.optString("groupName") == groupName
                 }
                 if (groupHidden || groupDeleted) return@forEach
-                (group.getAsJsonArray("rules") ?: JsonArray()).forEach { re ->
+                val visibleRules = group.getAsJsonArray("rules") ?: JsonArray()
+                visibleGroups += RMGroup(groupName, visibleRules.size())
+                visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
                     val hidden = (0 until excludedRules.length()).any { i ->
                         val x = excludedRules.optJSONObject(i)
@@ -93,6 +103,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 }
             }
         }
+        groups = visibleGroups
     }
 
     fun refreshAppLists(text: String, config: String) {
@@ -112,6 +123,12 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
         excludedApps = allApps.filter { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
         appList = allApps.filterNot { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
+        excludedGroups = (cfg.optJSONArray("excludedGroups") ?: JSONArray()).let { a ->
+            (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { RMExcludedGroup(it.optString("appId"), it.optString("groupName")) } }
+        }
+        excludedRules = (cfg.optJSONArray("excludedRules") ?: JSONArray()).let { a ->
+            (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { RMExcludedRule(it.optString("appId"), it.optString("groupName"), it.optString("fingerprint")) } }
+        }
     }
 
     fun prepareRestore(appIdToRestore: String? = null) {
