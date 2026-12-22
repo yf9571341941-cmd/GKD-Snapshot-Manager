@@ -154,6 +154,70 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         } catch (t: Throwable) { error = t.message ?: "无法生成恢复预览" }
     }
 
+    fun prepareRestoreGroup(app: String, group: String) {
+        try {
+            val cfg = JSONObject(configText)
+            val old = cfg.optJSONArray("excludedGroups") ?: JSONArray()
+            val kept = JSONArray()
+            for (i in 0 until old.length()) {
+                val x = old.optJSONObject(i) ?: continue
+                if (!(x.optString("appId") == app && x.optString("groupName") == group)) kept.put(x)
+            }
+            if (kept.length() == old.length()) { error = "没有找到该排除规则组"; return }
+            cfg.put("excludedGroups", kept)
+            pendingInfo = "恢复规则组：$group（$app）"
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成恢复预览" }
+    }
+
+    fun prepareRestoreRule(item: RMExcludedRule) {
+        try {
+            val cfg = JSONObject(configText)
+            val old = cfg.optJSONArray("excludedRules") ?: JSONArray()
+            val kept = JSONArray()
+            for (i in 0 until old.length()) {
+                val x = old.optJSONObject(i) ?: continue
+                if (!(x.optString("appId") == item.appId && x.optString("groupName") == item.groupName &&
+                    x.optString("fingerprint") == item.fingerprint)) kept.put(x)
+            }
+            if (kept.length() == old.length()) { error = "没有找到该排除规则"; return }
+            cfg.put("excludedRules", kept)
+            pendingInfo = "恢复单条规则：${item.groupName}（${item.appId}，${item.fingerprint.take(12)}）"
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成恢复预览" }
+    }
+
+    fun prepareRestoreAllExclusions() {
+        try {
+            val cfg = JSONObject(configText)
+            val count = (cfg.optJSONArray("excludedApps")?.length() ?: 0) +
+                (cfg.optJSONArray("excludedGroups")?.length() ?: 0) +
+                (cfg.optJSONArray("excludedRules")?.length() ?: 0)
+            if (count == 0) { error = "没有可恢复的排除项"; return }
+            cfg.put("excludedApps", JSONArray())
+            cfg.put("excludedGroups", JSONArray())
+            cfg.put("excludedRules", JSONArray())
+            pendingInfo = "恢复全部排除项（应用、规则组、单条规则共 $count 项）；永久删除记录保持不变"
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成恢复预览" }
+    }
+
+    fun prepareChangeGroup(groupName: String, permanent: Boolean) {
+        try {
+            val cfg = JSONObject(configText)
+            val field = if (permanent) "deletedGroups" else "excludedGroups"
+            val a = cfg.optJSONArray(field) ?: JSONArray()
+            val exists = (0 until a.length()).any { i ->
+                val x = a.optJSONObject(i)
+                x?.optString("appId") == appId && x.optString("groupName") == groupName
+            }
+            if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", groupName))
+            cfg.put(field, a)
+            pendingInfo = (if (permanent) "永久删除规则组：" else "排除规则组：") + "$groupName（$appId）"
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成规则组变更预览" }
+    }
+
     fun load() {
         if (secret.isBlank()) { error = "请填写 GitHub Token"; return }
         busy = true; error = null
