@@ -204,18 +204,24 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     }
 
     confirmRule?.let { r ->
-        AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("删除这条规则？") },
-            text = { Text("${r.group}\n${r.matches}\n\n此操作会写入持久化排除配置，上游更新后也不会自动恢复。") },
-            confirmButton = { TextButton(onClick = { prepareDelete(r); confirmRule = null }) { Text("继续") } },
+        AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("选择规则操作") },
+            text = { Text("${r.group}\n${r.matches}\n\n排除后可在已排除列表恢复；永久删除会持续从整合订阅中移除。") },
+            confirmButton = { Row {
+                TextButton(onClick = { prepareChange(r, false); confirmRule = null }) { Text("排除") }
+                TextButton(onClick = { prepareChange(r, true); confirmRule = null }) { Text("永久删除") }
+            } },
             dismissButton = { TextButton(onClick = { confirmRule = null }) { Text("取消") } })
     }
-    if (confirmApp) AlertDialog(onDismissRequest = { confirmApp = false }, title = { Text("排除该应用及全部规则？") },
-        text = { Text("将该应用从完整主订阅中排除。此操作只记录管理排除配置，不修改上游订阅源。") },
-        confirmButton = { TextButton(onClick = { prepareDelete(null); confirmApp = false }) { Text("继续") } },
+    if (confirmApp) AlertDialog(onDismissRequest = { confirmApp = false }, title = { Text("选择应用操作") },
+        text = { Text("排除可恢复；永久删除会持续从整合订阅中移除该应用及其全部规则。") },
+        confirmButton = { Row {
+            TextButton(onClick = { prepareChange(null, false); confirmApp = false }) { Text("排除") }
+            TextButton(onClick = { prepareChange(null, true); confirmApp = false }) { Text("永久删除") }
+        } },
         dismissButton = { TextButton(onClick = { confirmApp = false }) { Text("取消") } })
     pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
-            text = { Text("${pendingInfo}\n\n写入：management/exclusions.json\n不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
+            text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
             confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
     }
@@ -264,7 +270,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("排除该应用全部规则") }
+                OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
                 Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
             }
         }
@@ -289,7 +295,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                         Text("Key ${r.key}", style = MaterialTheme.typography.labelSmall)
                         Text(r.matches, style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { confirmRule = r }, enabled = !busy) { Text("删除此规则") }
+                            TextButton(onClick = { confirmRule = r }, enabled = !busy) { Text("排除 / 删除") }
                         }
                     }
                 }
