@@ -29,6 +29,8 @@ internal fun SnapshotVisualPicker(
     snapshot: SnapshotResult,
     selectedNodeIds: Set<Int>,
     onSelectionChange: (Set<Int>) -> Unit,
+    focusedNodeId: Int? = null,
+    onFocusedNodeChange: (Int?) -> Unit = {},
     coordinateMode: Boolean = false,
     coordinatePoint: CoordinatePoint? = null,
     onCoordinateChange: (CoordinatePoint) -> Unit = {}
@@ -69,6 +71,7 @@ internal fun SnapshotVisualPicker(
                                     b != null && b.contains(px, py)
                                 }.minByOrNull { it.bounds?.area ?: Long.MAX_VALUE }
                                 if (hit != null) {
+                                    onFocusedNodeChange(hit.id)
                                     onSelectionChange(if (hit.id in selectedNodeIds) selectedNodeIds - hit.id else selectedNodeIds + hit.id)
                                 }
                             }
@@ -83,10 +86,14 @@ internal fun SnapshotVisualPicker(
                             val right = b.right.toFloat() / bitmap.width * size.width
                             val bottom = b.bottom.toFloat() / bitmap.height * size.height
                             val selected = node.id in selectedNodeIds
+                            val focused = node.id == focusedNodeId
                             val rectSize = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f))
                             if (selected) drawRect(Color(0x5530BFAF), Offset(left, top), rectSize)
-                            else drawRect(Color(0x99FFFFFF), Offset(left, top), rectSize, style = Stroke(1.5f))
-                            if (selected) drawRect(Color(0xFF00A99D), Offset(left, top), rectSize, style = Stroke(4f))
+                            else drawRect(Color(0x66FFFFFF), Offset(left, top), rectSize, style = Stroke(1.5f))
+                            if (focused) {
+                                drawRect(Color(0x66FF9800), Offset(left, top), rectSize)
+                                drawRect(Color(0xFFFF9800), Offset(left, top), rectSize, style = Stroke(6f))
+                            } else if (selected) drawRect(Color(0xFF00A99D), Offset(left, top), rectSize, style = Stroke(4f))
                             val paint = Paint().apply {
                                 color = if (selected) android.graphics.Color.rgb(0, 120, 110) else android.graphics.Color.WHITE
                                 textSize = 12f
@@ -109,7 +116,7 @@ internal fun SnapshotVisualPicker(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("截图 ${bitmap.width} × ${bitmap.height}", style = MaterialTheme.typography.labelSmall)
                 Text("·", color = MaterialTheme.colorScheme.outline)
-                Text(if (coordinateMode) "点击截图设置坐标" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+                Text(if (coordinateMode) "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
             if (coordinateMode && coordinatePoint != null) {
                 Text(
