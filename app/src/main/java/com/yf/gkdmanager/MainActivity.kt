@@ -56,6 +56,7 @@ private fun SnapshotManagerScreen() {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
@@ -89,6 +90,7 @@ private fun SnapshotManagerScreen() {
                     snapshot = parsed
                     // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
                     selectedNodeIds = emptySet()
+                    focusedNodeId = null
                     coordinatePoint = null
                     coordinateMode = false
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
@@ -312,6 +314,8 @@ private fun SnapshotManagerScreen() {
                             snapshot = snap,
                             selectedNodeIds = selectedNodeIds,
                             onSelectionChange = { selectedNodeIds = it },
+                            focusedNodeId = focusedNodeId,
+                            onFocusedNodeChange = { focusedNodeId = it },
                             coordinateMode = coordinateMode,
                             coordinatePoint = coordinatePoint,
                             onCoordinateChange = { coordinatePoint = it }
@@ -338,7 +342,10 @@ private fun SnapshotManagerScreen() {
                             colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                             modifier = Modifier.fillMaxWidth().selectable(
                                 selected = checked,
-                                onClick = { selectedNodeIds = if (checked) selectedNodeIds - node.id else selectedNodeIds + node.id }
+                                onClick = {
+                                    focusedNodeId = node.id
+                                    selectedNodeIds = if (checked) selectedNodeIds - node.id else selectedNodeIds + node.id
+                                }
                             )
                         ) {
                             Column(Modifier.padding(12.dp)) {
