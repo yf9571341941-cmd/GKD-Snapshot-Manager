@@ -1,0 +1,123 @@
+package com.yf.gkdmanager
+
+import android.graphics.Paint
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
+
+@Composable
+internal fun SnapshotVisualPicker(
+    snapshot: SnapshotResult,
+    selectedNodeIds: Set<Int>,
+    onSelectionChange: (Set<Int>) -> Unit
+) {
+    val bitmap = snapshot.screenshot
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("可视化控件选择", style = MaterialTheme.typography.titleLarge)
+        Text("直接点击截图中要操作的控件。重叠节点会优先命中面积更小的控件；再次点击可取消选择。", style = MaterialTheme.typography.bodySmall)
+        if (bitmap == null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Text("此快照没有可用截图，暂时无法图片点选。请使用下方控件列表选择。", Modifier.padding(12.dp))
+            }
+        } else {
+            val ratio = bitmap.width.toFloat() / bitmap.height.toFloat()
+            Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "GKD 快照截图",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.FillBounds
+                )
+                Canvas(
+                    Modifier.fillMaxSize().pointerInput(snapshot, selectedNodeIds) {
+                        detectTapGestures { tap ->
+                            val px = tap.x / size.width * bitmap.width
+                            val py = tap.y / size.height * bitmap.height
+                            val hit = snapshot.nodes.filter { node ->
+                                val b = node.bounds
+                                b != null && b.contains(px, py)
+                            }.minByOrNull { it.bounds?.area ?: Long.MAX_VALUE }
+                            if (hit != null) {
+                                onSelectionChange(if (hit.id in selectedNodeIds) selectedNodeIds - hit.id else selectedNodeIds + hit.id)
+                            }
+                        }
+                    }
+                ) {
+                    snapshot.nodes.forEach { node ->
+                        val b = node.bounds ?: return@forEach
+                        val left = b.left.toFloat() / bitmap.width * size.width
+                        val top = b.top.toFloat() / bitmap.height * size.height
+                        val right = b.right.toFloat() / bitmap.width * size.width
+                        val bottom = b.bottom.toFloat() / bitmap.height * size.height
+                        val selected = node.id in selectedNodeIds
+                        val rectSize = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f))
+                        if (selected) drawRect(Color(0x5530BFAF), Offset(left, top), rectSize)
+                        else drawRect(Color(0x99FFFFFF), Offset(left, top), rectSize, style = Stroke(1.5f))
+                        if (selected) drawRect(Color(0xFF00A99D), Offset(left, top), rectSize, style = Stroke(4f))
+                        val paint = Paint().apply {
+                            color = if (selected) android.graphics.Color.rgb(0, 120, 110) else android.graphics.Color.WHITE
+                            textSize = 12f
+                            isFakeBoldText = true
+                            setShadowLayer(3f, 1f, 1f, android.graphics.Color.BLACK)
+                        }
+                        drawContext.canvas.nativeCanvas.drawText("N\${node.id}", left + 3f, (top + 15f).coerceAtMost(size.height - 2f), paint)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("截图 \${bitmap.width} × \${bitmap.height}", style = MaterialTheme.typography.labelSmall)
+                Text("·", color = MaterialTheme.colorScheme.outline)
+                Text("可点击节点 \${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        val selected = snapshot.nodes.filter { it.id in selectedNodeIds }
+        if (selected.isNotEmpty()) {
+            Card {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("已选中 \${selected.size} 个控件", style = MaterialTheme.typography.titleMedium)
+                    selected.forEach { node ->
+                        val best = node.bestSelector(snapshot.allNodes)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("\${node.displayName} · node \${node.id}", style = MaterialTheme.typography.bodyMedium)
+                            Text("类型：\${node.className}", style = MaterialTheme.typography.bodySmall)
+                            Text("坐标：\${node.bounds ?: "快照未提供"} · 父节点：\${node.parentId ?: "未知"} · 子节点：\${node.childCount}", style = MaterialTheme.typography.bodySmall)
+                            Text("文本：\${node.text?.takeIf { it.isNotBlank() } ?: "无"}；描述：\${node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall)
+                            Text("可点击：\${node.clickable} · 长按：\${node.longClickable} · 可用：\${node.enabled}", style = MaterialTheme.typography.bodySmall)
+                            Text("推荐选择器：\${best.first}", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                if (best.second == 1) "快照内匹配：1 个（唯一）" else "快照内匹配：\${best.second} 个（存在歧义，建议继续细化）",
+                                color = if (best.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            node.selectorCandidates().forEach { candidate ->
+                                Text("候选：$candidate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (node != selected.lastOrNull()) HorizontalDivider()
+                    }
+                }
+            }
+        }
+        snapshot.warnings.forEach { warning ->
+            Text("提示：$warning", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
