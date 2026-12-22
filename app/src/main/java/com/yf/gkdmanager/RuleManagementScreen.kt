@@ -38,6 +38,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var configText by remember { mutableStateOf("{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}") }
     var configSha by remember { mutableStateOf<String?>(null) }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
+    var excludedApps by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var appId by remember { mutableStateOf("") }
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
@@ -83,6 +84,45 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
     }
 
+    fun refreshAppLists(text: String, config: String) {
+        val root = JsonParser.parseString(text).asJsonObject
+        val hiddenApps = JSONObject(config).optJSONArray("excludedApps") ?: JSONArray()
+        val hiddenIds = (0 until hiddenApps.length()).map { hiddenApps.optString(it) }.filter { it.isNotBlank() }.toSet()
+        val allApps = (root.getAsJsonArray("apps") ?: JsonArray()).mapNotNull { e ->
+            runCatching {
+                val a = e.asJsonObject
+                val id = a.get("id").asString
+                val name = a.get("name")?.asString?.takeIf { it.isNotBlank() } ?: id
+                name to id
+            }.getOrNull()
+        }
+        excludedApps = allApps.filter { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
+        appList = allApps.filterNot { it.second in hiddenIds }.sortedBy { it.first.lowercase() }
+    }
+
+    fun prepareRestore(appIdToRestore: String? = null) {
+        try {
+            val cfg = JSONObject(configText)
+            val old = cfg.optJSONArray("excludedApps") ?: JSONArray()
+            val restoreIds = if (appIdToRestore == null) excludedApps.map { it.second }.toSet()
+                else setOf(appIdToRestore)
+            if (restoreIds.isEmpty()) { error = "没有需要恢复的订阅"; return }
+            val kept = JSONArray()
+            for (i in 0 until old.length()) {
+                val id = old.optString(i)
+                if (id !in restoreIds) kept.put(id)
+            }
+            cfg.put("excludedApps", kept)
+            val restoredNames = excludedApps.filter { it.second in restoreIds }.map { it.first }
+            pendingInfo = if (appIdToRestore == null) {
+                "全部恢复 ${restoredNames.size} 个订阅：${restoredNames.joinToString("、")}"
+            } else {
+                "恢复订阅：${restoredNames.firstOrNull() ?: appIdToRestore}（${appIdToRestore}）"
+            }
+            pending = cfg.toString(2) + "\n"
+        } catch (t: Throwable) { error = t.message ?: "无法生成恢复预览" }
+    }
+
     fun load() {
         if (secret.isBlank()) { error = "请填写 GitHub Token"; return }
         busy = true; error = null
@@ -91,16 +131,8 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 val dist = withContext(Dispatchers.IO) { RMApi.readDist() }
                 val cfg = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
                 val root = JsonParser.parseString(dist).asJsonObject
-                val hiddenApps = JSONObject(cfg.first).optJSONArray("excludedApps") ?: JSONArray()
-                appList = (root.getAsJsonArray("apps") ?: JsonArray()).mapNotNull { e ->
-                    runCatching {
-                        val a = e.asJsonObject
-                        val id = a.get("id").asString
-                        if ((0 until hiddenApps.length()).any { hiddenApps.optString(it) == id }) null
-                        else (a.get("name")?.asString?.takeIf { it.isNotBlank() } ?: id) to id
-                    }.getOrNull()
-                }.sortedBy { it.first.lowercase() }
                 source = dist; configText = cfg.first; configSha = cfg.second
+                refreshAppLists(dist, configText)
                 if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
                 if (appId.isNotBlank()) refresh(dist, configText, appId) else rules = emptyList()
                 onTokenChange(secret)
@@ -141,9 +173,13 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 if (latest.second != configSha) throw IllegalStateException("管理配置已被其他操作更新，请重新读取后再操作。")
                 val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
                 configText = body; configSha = result.second; pending = null
+                source?.let { refreshAppLists(it, configText) }
+                if (appId !in appList.map { it.second }) {
+                    appId = appList.firstOrNull()?.second.orEmpty()
+                    rules = emptyList()
+                }
                 if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
-                if (pendingInfo.startsWith("从完整主订阅中排除应用")) { appList = appList.filterNot { it.second == appId }; rules = emptyList() }
-                status = "删除设置已保存，正在重新生成完整主订阅。"
+                status = "管理设置已保存，正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
                 launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
             } catch (t: Throwable) { error = t.message ?: "提交失败" }
@@ -173,6 +209,26 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
         Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (excludedApps.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("已排除订阅（${excludedApps.size}）", fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { prepareRestore(null) }, enabled = !busy) { Text("全部恢复") }
+                    }
+                    excludedApps.forEach { (name, id) ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, fontWeight = FontWeight.Medium)
+                                Text(id, style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { prepareRestore(id) }, enabled = !busy) { Text("恢复") }
+                        }
+                    }
+                    Text("恢复后会从排除名单移除，并重新进入正常订阅管理列表。", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         if (appList.isNotEmpty()) {
             ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                 OutlinedTextField(
