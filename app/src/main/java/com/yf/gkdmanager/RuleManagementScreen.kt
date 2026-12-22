@@ -156,28 +156,30 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
     }
 
-    fun prepareDelete(rule: RMRule?) {
+    fun prepareChange(rule: RMRule?, permanent: Boolean) {
         try {
             val cfg = JSONObject(configText)
             if (rule == null) {
-                val a = cfg.optJSONArray("excludedApps") ?: JSONArray()
+                val field = if (permanent) "deletedApps" else "excludedApps"
+                val a = cfg.optJSONArray(field) ?: JSONArray()
                 if ((0 until a.length()).none { a.optString(it) == appId }) a.put(appId)
-                cfg.put("excludedApps", a)
-                pendingInfo = "从完整主订阅中排除应用：${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
+                cfg.put(field, a)
+                pendingInfo = (if (permanent) "永久删除应用：" else "排除应用：") +
+                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
             } else {
-                val a = cfg.optJSONArray("excludedRules") ?: JSONArray()
+                val field = if (permanent) "deletedRules" else "excludedRules"
+                val a = cfg.optJSONArray(field) ?: JSONArray()
                 val exists = (0 until a.length()).any { i ->
                     val x = a.optJSONObject(i)
                     x?.optString("appId") == appId && x.optString("groupName") == rule.group && x.optString("fingerprint") == rule.fingerprint
                 }
                 if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", rule.group).put("fingerprint", rule.fingerprint))
-                cfg.put("excludedRules", a)
-                pendingInfo = "从「${rule.group}」中排除规则：${rule.matches}"
+                cfg.put(field, a)
+                pendingInfo = (if (permanent) "永久删除规则：" else "排除规则：") + "「${rule.group}」\n${rule.matches}"
             }
             pending = cfg.toString(2) + "\n"
-        } catch (t: Throwable) { error = t.message ?: "无法生成删除预览" }
+        } catch (t: Throwable) { error = t.message ?: "无法生成变更预览" }
     }
-
     fun commit() {
         val body = pending ?: return
         busy = true; error = null
