@@ -86,8 +86,8 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 visibleGroups += RMGroup(groupName, visibleRules.size())
                 visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
-                    val hidden = (0 until excludedRules.length()).any { i ->
-                        val x = excludedRules.optJSONObject(i)
+                    val hidden = (0 until hiddenRules.length()).any { i ->
+                        val x = hiddenRules.optJSONObject(i)
                         x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
                     }
                     val deleted = (0 until deletedRules.length()).any { i ->
