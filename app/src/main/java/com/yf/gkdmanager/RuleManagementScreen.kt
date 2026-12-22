@@ -293,6 +293,15 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             } },
             dismissButton = { TextButton(onClick = { confirmRule = null }) { Text("取消") } })
     }
+    confirmGroup?.let { groupName ->
+        AlertDialog(onDismissRequest = { confirmGroup = null }, title = { Text("选择规则组操作") },
+            text = { Text("规则组「$groupName」及其中全部规则。排除后可单独恢复；永久删除会持续从整合订阅中移除。") },
+            confirmButton = { Row {
+                TextButton(onClick = { prepareChangeGroup(groupName, false); confirmGroup = null }) { Text("排除") }
+                TextButton(onClick = { prepareChangeGroup(groupName, true); confirmGroup = null }) { Text("永久删除") }
+            } },
+            dismissButton = { TextButton(onClick = { confirmGroup = null }) { Text("取消") } })
+    }
     if (confirmApp) AlertDialog(onDismissRequest = { confirmApp = false }, title = { Text("选择应用操作") },
         text = { Text("排除可恢复；永久删除会持续从整合订阅中移除该应用及其全部规则。") },
         confirmButton = { Row {
@@ -312,12 +321,12 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
         Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (excludedApps.isNotEmpty()) {
+        if (excludedApps.isNotEmpty() || excludedGroups.isNotEmpty() || excludedRules.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("已排除订阅（${excludedApps.size}）", fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { prepareRestore(null) }, enabled = !busy) { Text("全部恢复") }
+                        Text("已排除项目：应用 ${excludedApps.size} · 规则组 ${excludedGroups.size} · 单条规则 ${excludedRules.size}", fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { prepareRestoreAllExclusions() }, enabled = !busy) { Text("全部恢复") }
                     }
                     excludedApps.forEach { (name, id) ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -328,7 +337,25 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                             TextButton(onClick = { prepareRestore(id) }, enabled = !busy) { Text("恢复") }
                         }
                     }
-                    Text("恢复后会从排除名单移除，并重新进入正常订阅管理列表。", style = MaterialTheme.typography.bodySmall)
+                    excludedGroups.forEach { item ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text("规则组：${item.groupName}", fontWeight = FontWeight.Medium)
+                                Text(item.appId, style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { prepareRestoreGroup(item.appId, item.groupName) }, enabled = !busy) { Text("恢复") }
+                        }
+                    }
+                    excludedRules.forEach { item ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text("单条规则：${item.groupName}", fontWeight = FontWeight.Medium)
+                                Text("${item.appId} · ${item.fingerprint.take(12)}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { prepareRestoreRule(item) }, enabled = !busy) { Text("恢复") }
+                        }
+                    }
+                    Text("恢复只移除对应排除标记；永久删除记录不会被恢复操作清除。", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -353,6 +380,18 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
                 Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
+            }
+            if (groups.isNotEmpty()) {
+                Text("规则组", fontWeight = FontWeight.Bold)
+                groups.forEach { group ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(group.name, fontWeight = FontWeight.Medium)
+                            Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
+                        }
+                        TextButton(onClick = { confirmGroup = group.name }, enabled = !busy) { Text("排除 / 删除") }
+                    }
+                }
             }
         }
         buildProgress?.let { p ->
