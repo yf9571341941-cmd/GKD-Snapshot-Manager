@@ -77,14 +77,14 @@ internal fun SnapshotVisualPicker(
                             isFakeBoldText = true
                             setShadowLayer(3f, 1f, 1f, android.graphics.Color.BLACK)
                         }
-                        drawContext.canvas.nativeCanvas.drawText("N\${node.id}", left + 3f, (top + 15f).coerceAtMost(size.height - 2f), paint)
+                        drawContext.canvas.nativeCanvas.drawText("N${node.id}", left + 3f, (top + 15f).coerceAtMost(size.height - 2f), paint)
                     }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("截图 \${bitmap.width} × \${bitmap.height}", style = MaterialTheme.typography.labelSmall)
+                Text("截图 ${bitmap.width} × ${bitmap.height}", style = MaterialTheme.typography.labelSmall)
                 Text("·", color = MaterialTheme.colorScheme.outline)
-                Text("可点击节点 \${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+                Text("可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -92,18 +92,18 @@ internal fun SnapshotVisualPicker(
         if (selected.isNotEmpty()) {
             Card {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("已选中 \${selected.size} 个控件", style = MaterialTheme.typography.titleMedium)
+                    Text("已选中 ${selected.size} 个控件", style = MaterialTheme.typography.titleMedium)
                     selected.forEach { node ->
                         val best = node.bestSelector(snapshot.allNodes)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("\${node.displayName} · node \${node.id}", style = MaterialTheme.typography.bodyMedium)
-                            Text("类型：\${node.className}", style = MaterialTheme.typography.bodySmall)
-                            Text("坐标：\${node.bounds ?: "快照未提供"} · 父节点：\${node.parentId ?: "未知"} · 子节点：\${node.childCount}", style = MaterialTheme.typography.bodySmall)
-                            Text("文本：\${node.text?.takeIf { it.isNotBlank() } ?: "无"}；描述：\${node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall)
-                            Text("可点击：\${node.clickable} · 长按：\${node.longClickable} · 可用：\${node.enabled}", style = MaterialTheme.typography.bodySmall)
-                            Text("推荐选择器：\${best.first}", style = MaterialTheme.typography.labelSmall)
+                            Text("${node.displayName} · node ${node.id}", style = MaterialTheme.typography.bodyMedium)
+                            Text("类型：${node.className}", style = MaterialTheme.typography.bodySmall)
+                            Text("坐标：${node.bounds ?: "快照未提供"} · 父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount}", style = MaterialTheme.typography.bodySmall)
+                            Text("文本：${node.text?.takeIf { it.isNotBlank() } ?: "无"}；描述：${node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall)
+                            Text("可点击：${node.clickable} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
+                            Text("推荐选择器：${best.first}", style = MaterialTheme.typography.labelSmall)
                             Text(
-                                if (best.second == 1) "快照内匹配：1 个（唯一）" else "快照内匹配：\${best.second} 个（存在歧义，建议继续细化）",
+                                if (best.second == 1) "快照内匹配：1 个（唯一）" else "快照内匹配：${best.second} 个（存在歧义，建议继续细化）",
                                 color = if (best.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.labelSmall
                             )
