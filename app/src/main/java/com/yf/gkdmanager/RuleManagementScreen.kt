@@ -32,6 +32,7 @@ private data class RMRule(val group: String, val displayGroup: String, val match
 private data class RMGroup(val name: String, val originalName: String, val count: Int, val raw: JsonObject)
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
+private data class RMRuleMergeCandidate(val groupName: String, val rules: List<RMRule>, val assessment: RMMergeAssessment)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +74,8 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var confirmGroup by remember { mutableStateOf<String?>(null) }
     var expandedGroup by remember { mutableStateOf<String?>(null) }
     var selectedRuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mergeCandidates by remember { mutableStateOf<List<RMRuleMergeCandidate>>(emptyList()) }
+    var mergeScanDone by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
@@ -388,6 +391,41 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         mergeAssessment = assessment; mergeKind = "细分规则合并"
     }
 
+    fun scanMergeCandidates() {
+        val found = mutableListOf<RMRuleMergeCandidate>()
+        var skipped = 0
+        rules.groupBy { it.group }.forEach { (groupName, groupRules) ->
+            val buckets = groupRules.filter { rule ->
+                val raw = rule.raw
+                raw.has("matches") && raw.get("matches").isJsonPrimitive &&
+                    raw.getAsJsonPrimitive("matches").isString &&
+                    listOf("anyMatches", "allMatches", "excludeMatches", "preKeys").none(raw::has)
+            }.groupBy { rule ->
+                rule.raw.deepCopy().apply {
+                    listOf("key", "name", "desc", "snapshotUrls", "excludeSnapshotUrls", "exampleUrls", "matches").forEach(::remove)
+                }.toString()
+            }
+            groupRules.forEach { rule ->
+                if (!rule.raw.has("matches") || !rule.raw.get("matches").isJsonPrimitive ||
+                    !rule.raw.getAsJsonPrimitive("matches").isString ||
+                    listOf("anyMatches", "allMatches", "excludeMatches", "preKeys").any(rule.raw::has)) skipped++
+            }
+            buckets.values.filter { it.size >= 2 }.forEach { bucket ->
+                val assessment = rmAssessRuleMerge(bucket.map { it.raw }, groupRules.map { it.raw })
+                if (assessment.compatible && assessment.mergedRule != null) {
+                    found += RMRuleMergeCandidate(groupName, bucket, assessment)
+                }
+            }
+        }
+        mergeCandidates = found
+        mergeScanDone = true
+        selectedRuleIds = emptySet()
+        status = if (found.isEmpty()) {
+            "检测完成：当前应用没有发现可安全合并的细分规则。跳过复杂选择器或存在风险的规则 $skipped 条。"
+        } else {
+            "检测完成：发现 ${found.size} 组可安全合并候选，涉及 ${found.sumOf { it.rules.size }} 条规则；另跳过复杂或不适用规则 $skipped 条。"
+        }
+    }
     fun prepareUndoLatestMerge() {
         val cfg = JSONObject(mergeOpsText)
         val ruleOps = cfg.optJSONArray("ruleMerges") ?: JSONArray()
@@ -647,6 +685,38 @@ pending?.let {
             }
             if (groups.isNotEmpty()) {
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = { scanMergeCandidates() },
+                    enabled = !busy && rules.size >= 2,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("一键检测可合并规则") }
+                if (mergeScanDone) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("检测结果：${mergeCandidates.size} 组安全候选", fontWeight = FontWeight.SemiBold)
+                            if (mergeCandidates.isEmpty()) {
+                                Text("没有发现符合当前安全条件的候选。复杂 matches、anyMatches、allMatches、excludeMatches、preKeys 不会被自动推荐。", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                mergeCandidates.forEachIndexed { index, candidate ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${index + 1}. ${candidate.groupName} · ${candidate.rules.size} 条规则", fontWeight = FontWeight.Medium)
+                                        candidate.rules.forEach { rule ->
+                                            Text("• ${rule.matches}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                        TextButton(
+                                            onClick = {
+                                                selectedRuleIds = selectedRuleIds + candidate.rules.map { "${it.group}|${it.fingerprint}" }
+                                            },
+                                            enabled = !busy
+                                        ) { Text("选择这组规则") }
+                                    }
+                                    if (index < mergeCandidates.lastIndex) HorizontalDivider()
+                                }
+                            }
+                        }
+                    }
+                }
                 if (selectedRuleIds.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
