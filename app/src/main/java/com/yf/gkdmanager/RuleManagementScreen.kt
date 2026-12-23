@@ -244,11 +244,13 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             try {
                 val dist = withContext(Dispatchers.IO) { RMApi.readDist() }
                 val cfg = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
+                val names = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
                 val root = JsonParser.parseString(dist).asJsonObject
                 source = dist; configText = cfg.first; configSha = cfg.second
+                nameOverridesText = names.first; nameOverridesSha = names.second
                 refreshAppLists(dist, configText)
                 if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
-                if (appId.isNotBlank()) refresh(dist, configText, appId) else rules = emptyList()
+                if (appId.isNotBlank()) refresh(dist, configText, appId, nameOverridesText) else rules = emptyList()
                 onTokenChange(secret)
                 status = "已读取完整主订阅：${appList.size} 个可管理应用。当前应用 ${rules.size} 条规则。"
             } catch (t: Throwable) { error = t.message ?: "读取完整主订阅失败" }
@@ -323,7 +325,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     appId = appList.firstOrNull()?.second.orEmpty()
                     rules = emptyList()
                 }
-                if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
+                if (appId.isNotBlank()) refresh(source ?: "", configText, appId, nameOverridesText)
                 status = "管理设置已保存，正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
                 launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
@@ -420,7 +422,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     appList.filter { appSearch.isBlank() || it.first.contains(appSearch, true) || it.second.contains(appSearch, true) }
                         .take(100).forEach { (name, id) ->
                             DropdownMenuItem(text = { Text("$name · $id") }, onClick = {
-                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id) }; expanded = false
+                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id, nameOverridesText) }; expanded = false
                             })
                         }
                 }
@@ -458,10 +460,11 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                 TextButton(onClick = {
                                     expandedGroup = if (expandedGroup == group.name) null else group.name
                                 }, enabled = !busy) { Text(if (expandedGroup == group.name) "收起规则" else "查看规则") }
-                                TextButton(onClick = { confirmGroup = group.name }, enabled = !busy) { Text("排除 / 删除") }
+                                TextButton(onClick = { confirmGroup = group.originalName }, enabled = !busy) { Text("排除 / 删除") }
+                                TextButton(onClick = { renameGroup = group; renameText = group.name }, enabled = !busy) { Text("改名") }
                             }
                             if (expandedGroup == group.name) {
-                                val groupRules = rules.filter { it.group == group.name }
+                                val groupRules = rules.filter { it.group == group.originalName }
                                 val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
