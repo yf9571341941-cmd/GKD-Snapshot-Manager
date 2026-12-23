@@ -24,10 +24,11 @@ import java.util.concurrent.TimeUnit
 
 private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
 private const val RM_NAME_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/group-name-overrides.json"
+private const val RM_MERGE_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/merge-operations.json"
 private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
 private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
-private data class RMRule(val group: String, val displayGroup: String, val matches: String, val key: String, val fingerprint: String)
-private data class RMGroup(val name: String, val originalName: String, val count: Int)
+private data class RMRule(val group: String, val displayGroup: String, val matches: String, val key: String, val fingerprint: String, val raw: JsonObject)
+private data class RMGroup(val name: String, val originalName: String, val count: Int, val raw: JsonObject)
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
 
@@ -43,6 +44,14 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var configSha by remember { mutableStateOf<String?>(null) }
     var nameOverridesText by remember { mutableStateOf("{\"overrides\":[]}") }
     var nameOverridesSha by remember { mutableStateOf<String?>(null) }
+    var mergeOpsText by remember { mutableStateOf("{\"ruleMerges\":[],\"groupMerges\":[]}") }
+    var mergeOpsSha by remember { mutableStateOf<String?>(null) }
+    var selectedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var groupMergeTarget by remember { mutableStateOf("") }
+    var groupMergePending by remember { mutableStateOf<List<RMGroup>>(emptyList()) }
+    var mergeAssessment by remember { mutableStateOf<RMMergeAssessment?>(null) }
+    var mergeKind by remember { mutableStateOf("") }
+    var pendingMergeJson by remember { mutableStateOf<String?>(null) }
     var renameGroup by remember { mutableStateOf<RMGroup?>(null) }
     var renameText by remember { mutableStateOf("") }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
@@ -105,7 +114,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 }
                 if (groupHidden || groupDeleted) return@forEach
                 val visibleRules = group.getAsJsonArray("rules") ?: JsonArray()
-                visibleGroups += RMGroup(groupName, originalGroupName, visibleRules.size())
+                visibleGroups += RMGroup(groupName, originalGroupName, visibleRules.size(), group.deepCopy())
                 visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
                     val hidden = (0 until hiddenRules.length()).any { i ->
@@ -120,7 +129,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                         val rule = re.asJsonObject
                         val matches = rule.get("matches")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
                             ?: rule.get("anyMatches")?.toString() ?: "(无 matches)"
-                        add(RMRule(originalGroupName, groupName, matches, rule.get("key")?.toString() ?: "—", fp))
+                        add(RMRule(originalGroupName, groupName, matches, rule.get("key")?.toString() ?: "—", fp, rule.deepCopy()))
                     }
                 }
             }
