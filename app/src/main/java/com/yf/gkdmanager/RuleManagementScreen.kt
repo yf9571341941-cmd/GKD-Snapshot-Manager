@@ -386,7 +386,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                             }
                             if (newName != target.originalName) kept.put(JSONObject().put("appId", appId).put("originalName", target.originalName).put("newName", newName))
                             cfg.put("overrides", kept)
-                            val body = cfg.toString(2) + "\\n"
+                            val body = cfg.toString(2) + "\n"
                             renameGroup = null
                             busy = true
                             scope.launch {
@@ -602,7 +602,7 @@ private object RMApi {
             if (res.code == 404) return "{\"overrides\":[]}" to null
             if (!res.isSuccessful) error("改名配置读取失败 HTTP ${res.code}: ${msg(body)}")
             val json = JSONObject(body)
-            val raw = Base64.decode(json.getString("content").replace("\\n", ""), Base64.DEFAULT)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
             return raw.toString(Charsets.UTF_8) to json.getString("sha")
         }
     }
