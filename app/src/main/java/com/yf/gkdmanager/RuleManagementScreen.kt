@@ -258,9 +258,11 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 val dist = withContext(Dispatchers.IO) { RMApi.readDist() }
                 val cfg = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
                 val names = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
+                val merges = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
                 val root = JsonParser.parseString(dist).asJsonObject
                 source = dist; configText = cfg.first; configSha = cfg.second
                 nameOverridesText = names.first; nameOverridesSha = names.second
+                mergeOpsText = merges.first; mergeOpsSha = merges.second
                 refreshAppLists(dist, configText)
                 if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
                 if (appId.isNotBlank()) refresh(dist, configText, appId, nameOverridesText) else rules = emptyList()
@@ -629,6 +631,32 @@ private object RMApi {
         rmHttp.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("改名配置提交失败 HTTP ${res.code}: ${msg(text)}")
+            val json = JSONObject(text)
+            return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
+        }
+    }
+    fun readMergeConfig(token: String): Pair<String, String?> {
+        val req = Request.Builder().url(RM_MERGE_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token").get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code == 404) return "{\"ruleMerges\":[],\"groupMerges\":[]}" to null
+            if (!res.isSuccessful) error("合并配置读取失败 HTTP ${res.code}: ${msg(body)}")
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
+        }
+    }
+    fun writeMergeConfig(token: String, content: String, sha: String?, info: String): Pair<String, String> {
+        val body = JSONObject().put("message", "chore: rule manager - $info")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val req = Request.Builder().url(RM_MERGE_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        rmHttp.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("合并配置提交失败 HTTP ${res.code}: ${msg(text)}")
             val json = JSONObject(text)
             return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
         }
