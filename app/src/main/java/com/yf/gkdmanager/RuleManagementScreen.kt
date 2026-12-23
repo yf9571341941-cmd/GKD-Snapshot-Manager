@@ -89,8 +89,12 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         rules = buildList {
             (app?.getAsJsonArray("groups") ?: JsonArray()).forEach { ge ->
                 val group = ge.asJsonObject
-                val groupName = group.get("name")?.asString ?: "未命名规则组"
-                val originalGroupName = reverseNames[groupName] ?: groupName
+                val sourceGroupName = group.get("name")?.asString ?: "未命名规则组"
+                val originalGroupName = reverseNames[sourceGroupName] ?: sourceGroupName
+                val groupName = (0 until overrideArray.length()).asSequence()
+                    .mapNotNull { overrideArray.optJSONObject(it) }
+                    .firstOrNull { it.optString("appId") == id && it.optString("originalName") == originalGroupName }
+                    ?.optString("newName")?.takeIf { it.isNotBlank() } ?: sourceGroupName
                 val groupHidden = (0 until hiddenGroups.length()).any { i ->
                     val x = hiddenGroups.optJSONObject(i)
                     x?.optString("appId") == id && x.optString("groupName") == originalGroupName
