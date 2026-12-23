@@ -411,6 +411,14 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     }
     fun prepareSelectedGroupMerge(items: List<RMGroup>) {
         if (items.size < 2) { error = "请至少选择两个规则组"; return }
+        val sourceNames = items.map { it.originalName }
+        val nameArray = JSONObject(nameOverridesText).optJSONArray("overrides") ?: JSONArray()
+        val conflictingOverrides = (0 until nameArray.length()).mapNotNull { nameArray.optJSONObject(it) }
+            .filter { it.optString("appId") == appId && it.optString("originalName") in sourceNames.drop(1) }
+        if (conflictingOverrides.isNotEmpty()) {
+            error = "所选规则组中有非目标组已改名。请先恢复这些规则组的原名称，再执行合并。"
+            return
+        }
         val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
         if (!assessment.compatible) { error = assessment.reasons.joinToString("\\n"); return }
         groupMergePending = items
