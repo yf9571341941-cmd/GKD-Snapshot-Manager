@@ -373,14 +373,14 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         if (selected.map { it.group }.distinct().size != 1) { error = "细分规则合并暂不支持跨规则组"; return }
         val sameGroup = rules.filter { it.group == selected.first().group }.map { it.raw }
         val assessment = rmAssessRuleMerge(selected.map { it.raw }, sameGroup)
-        if (!assessment.compatible || assessment.mergedRule == null) { error = assessment.reasons.joinToString("\\n"); return }
+        if (!assessment.compatible || assessment.mergedRule == null) { error = assessment.reasons.joinToString("\n"); return }
         val cfg = JSONObject(mergeOpsText)
         val ops = cfg.optJSONArray("ruleMerges") ?: JSONArray()
         val operation = JSONObject().put("appId", appId).put("groupName", selected.first().group)
             .put("sourceFingerprints", JSONArray(selected.map { it.fingerprint }))
             .put("mergedRule", JSONObject(assessment.mergedRule.toString()))
         ops.put(operation); cfg.put("ruleMerges", ops)
-        pendingMergeJson = cfg.toString(2) + "\\n"
+        pendingMergeJson = cfg.toString(2) + "\n"
         mergeAssessment = assessment; mergeKind = "细分规则合并"
     }
 
@@ -490,7 +490,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                             val ops = cfg.optJSONArray("groupMerges") ?: JSONArray()
                             ops.put(JSONObject().put("appId", appId).put("sourceGroupNames", JSONArray(sources)).put("targetName", target))
                             cfg.put("groupMerges", ops)
-                            val body = cfg.toString(2) + "\\n"
+                            val body = cfg.toString(2) + "\n"
                             saveMergeOperations(body, "merge groups: ${sources.joinToString(",")}")
                         }
                     }, enabled = !busy) { Text("确认合并") }
