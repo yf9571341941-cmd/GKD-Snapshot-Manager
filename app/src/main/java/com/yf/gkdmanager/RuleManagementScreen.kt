@@ -466,6 +466,53 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 dismissButton = { TextButton(onClick = { renameGroup = null }) { Text("取消") } }
             )
         }
+        if (groupMergePending.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { groupMergePending = emptyList(); mergeAssessment = null },
+                title = { Text("规则组合并风险评估") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("风险：${mergeAssessment?.risk ?: "未知"}")
+                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text("所选规则组：${groupMergePending.joinToString("、") { it.name }}")
+                        OutlinedTextField(value = groupMergeTarget, onValueChange = { groupMergeTarget = it }, label = { Text("合并后的规则组名称") }, singleLine = true)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val target = groupMergeTarget.trim()
+                        val sources = groupMergePending.map { it.originalName }
+                        val collision = groups.any { it.originalName !in sources && it.name.equals(target, true) }
+                        if (target.isBlank()) error = "合并后的规则组名称不能为空"
+                        else if (collision) error = "该应用中已有同名规则组"
+                        else {
+                            val cfg = JSONObject(mergeOpsText)
+                            val ops = cfg.optJSONArray("groupMerges") ?: JSONArray()
+                            ops.put(JSONObject().put("appId", appId).put("sourceGroupNames", JSONArray(sources)).put("targetName", target))
+                            cfg.put("groupMerges", ops)
+                            val body = cfg.toString(2) + "\\n"
+                            saveMergeOperations(body, "merge groups: ${sources.joinToString(",")}")
+                        }
+                    }, enabled = !busy) { Text("确认合并") }
+                },
+                dismissButton = { TextButton(onClick = { groupMergePending = emptyList(); mergeAssessment = null }) { Text("取消") } }
+            )
+        }
+        if (pendingMergeJson != null && groupMergePending.isEmpty() && mergeAssessment != null) {
+            AlertDialog(
+                onDismissRequest = { pendingMergeJson = null; mergeAssessment = null },
+                title = { Text("细分规则合并风险评估") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("风险：${mergeAssessment?.risk ?: "未知"}")
+                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text("合并后会将多个简单 matches 选择器转换为 anyMatches（OR）；不兼容规则已禁止提交。")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pendingMergeJson?.let { saveMergeOperations(it, mergeKind) } }, enabled = !busy && mergeAssessment?.compatible == true) { Text("确认提交") } },
+                dismissButton = { TextButton(onClick = { pendingMergeJson = null; mergeAssessment = null }) { Text("取消") } }
+            )
+        }
 pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
             text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
@@ -544,22 +591,35 @@ pending?.let {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("已选择 ${selectedRuleIds.size} 条规则", fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 TextButton(onClick = {
                                     prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, false)
-                                }, enabled = !busy) { Text("排除所选") }
+                                }, enabled = !busy) { Text("排除") }
                                 TextButton(onClick = {
                                     prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, true)
-                                }, enabled = !busy) { Text("永久删除所选") }
-                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空选择") }
+                                }, enabled = !busy) { Text("删除") }
+                                TextButton(onClick = { prepareSelectedRuleMerge() }, enabled = !busy) { Text("安全合并") }
+                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空") }
                             }
+                        }
+                    }
+                }
+                if (selectedGroupIds.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("已选择 ${selectedGroupIds.size} 个规则组")
+                            TextButton(onClick = { prepareSelectedGroupMerge(groups.filter { it.originalName in selectedGroupIds }) }, enabled = !busy) { Text("安全合并所选组") }
+                            TextButton(onClick = { selectedGroupIds = emptySet() }) { Text("清空") }
                         }
                     }
                 }
                 groups.forEach { group ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Checkbox(checked = group.originalName in selectedGroupIds, onCheckedChange = { checked ->
+                                    selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
+                                }, enabled = !busy)
                                 Column(Modifier.weight(1f)) {
                                     Text(group.name, fontWeight = FontWeight.Medium)
                                     Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
