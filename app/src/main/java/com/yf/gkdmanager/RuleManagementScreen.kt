@@ -35,6 +35,7 @@ private data class RMGroup(val name: String, val originalName: String, val count
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
 private data class RMRuleMergeCandidate(val groupName: String, val rules: List<RMRule>, val assessment: RMMergeAssessment)
+private data class RMGroupCleanupCandidate(val groups: List<RMGroup>, val reason: String, val assessment: RMMergeAssessment)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +82,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var selectedRuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var mergeCandidates by remember { mutableStateOf<List<RMRuleMergeCandidate>>(emptyList()) }
     var mergeScanDone by remember { mutableStateOf(false) }
+    var groupCleanupCandidates by remember { mutableStateOf<List<RMGroupCleanupCandidate>>(emptyList()) }
+    var groupCleanupScanDone by remember { mutableStateOf(false) }
+    var duplicateRuleGroups by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var emptyGroupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
@@ -432,6 +437,40 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
     }
 
+    fun scanGroupCleanup() {
+        val found = mutableListOf<RMGroupCleanupCandidate>()
+        val duplicateCounts = mutableMapOf<String, Int>()
+        val empties = groups.filter { it.count == 0 }.map { it.name }
+        fun normalized(value: String): String = value.lowercase()
+            .replace(Regex("[\\s\\p{Punct}，。！？、；：（）【】《》·_-]+"), "")
+            .replace("规则组", "").replace("规则", "")
+        fun related(a: String, b: String): Boolean {
+            val x = normalized(a); val y = normalized(b)
+            if (x.isBlank() || y.isBlank()) return false
+            if (x == y || x.contains(y) || y.contains(x)) return true
+            val shorter = minOf(x.length, y.length)
+            if (shorter < 2) return false
+            val grams = x.windowed(2).toSet(); val other = y.windowed(2).toSet()
+            val overlap = grams.intersect(other).size
+            return overlap >= 2 && overlap.toFloat() / minOf(grams.size, other.size).coerceAtLeast(1) >= 0.6f
+        }
+        for (i in groups.indices) for (j in i + 1 until groups.size) {
+            val a = groups[i]; val b = groups[j]
+            val assessment = rmAssessGroupMerge(listOf(a.raw, b.raw), groups.map { it.raw })
+            if (assessment.compatible && assessment.reasons.any { it.contains("执行配置完全一致") } && related(a.name, b.name)) {
+                found += RMGroupCleanupCandidate(listOf(a, b), "名称相似，且执行配置完全一致", assessment)
+            }
+        }
+        rules.groupBy { it.group }.forEach { (name, items) ->
+            val duplicates = items.groupBy { it.fingerprint }.values.filter { it.size > 1 }.sumOf { it.size - 1 }
+            if (duplicates > 0) duplicateCounts[name] = duplicates
+        }
+        groupCleanupCandidates = found
+        duplicateRuleGroups = duplicateCounts
+        emptyGroupNames = empties
+        groupCleanupScanDone = true
+        status = "规则组整理扫描完成：${found.size} 组可安全合并候选，${duplicateCounts.values.sum()} 条疑似重复细分规则，${empties.size} 个空规则组。仅提供建议，不会自动删除或修改规则。"
+    }
     fun prepareUndoLatestMerge() {
         val cfg = JSONObject(mergeOpsText)
         val ruleOps = cfg.optJSONArray("ruleMerges") ?: JSONArray()
@@ -690,6 +729,30 @@ pending?.let {
                 }
             }
             if (groups.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("规则组整理", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("扫描名称相似且执行配置一致的规则组，并检查重复细分规则和空规则组。扫描只读，不会自动改动订阅。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = { tapFeedback(); scanGroupCleanup() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("扫描并整理规则组") }
+                        if (groupCleanupScanDone) {
+                            Text("可安全合并：${groupCleanupCandidates.size} 组", fontWeight = FontWeight.SemiBold)
+                            groupCleanupCandidates.forEachIndexed { index, candidate ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${index + 1}. ${candidate.groups.joinToString(" + ") { it.name }}", fontWeight = FontWeight.Medium)
+                                    Text(candidate.reason + "；共 ${candidate.groups.sumOf { it.count }} 条细分规则", style = MaterialTheme.typography.bodySmall)
+                                    Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                    TextButton(onClick = { tapFeedback(); prepareSelectedGroupMerge(candidate.groups) }, enabled = !busy) { Text("检查并合并这两个规则组") }
+                                }
+                                if (index < groupCleanupCandidates.lastIndex) HorizontalDivider()
+                            }
+                            Text("疑似重复细分规则：${duplicateRuleGroups.values.sum()} 条", fontWeight = FontWeight.SemiBold)
+                            duplicateRuleGroups.forEach { (name, count) -> Text("• $name：多出 $count 条相同规则指纹", style = MaterialTheme.typography.bodySmall) }
+                            Text("空规则组：${emptyGroupNames.size} 个", fontWeight = FontWeight.SemiBold)
+                            if (emptyGroupNames.isNotEmpty()) Text(emptyGroupNames.joinToString("、"), style = MaterialTheme.typography.bodySmall)
+                            Text("重复规则和空组目前只标记提示，不会自动删除；合并前仍会再次执行安全检查。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 val query = groupSearch.trim()
                 val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
                     group.name.contains(query, ignoreCase = true) ||
