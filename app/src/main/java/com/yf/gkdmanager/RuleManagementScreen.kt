@@ -20,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
@@ -48,6 +49,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var mergeOpsSha by remember { mutableStateOf<String?>(null) }
     var selectedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupMergeTarget by remember { mutableStateOf("") }
+    var undoMergeConfirm by remember { mutableStateOf(false) }
     var groupMergePending by remember { mutableStateOf<List<RMGroup>>(emptyList()) }
     var mergeAssessment by remember { mutableStateOf<RMMergeAssessment?>(null) }
     var mergeKind by remember { mutableStateOf("") }
@@ -377,13 +379,36 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         val cfg = JSONObject(mergeOpsText)
         val ops = cfg.optJSONArray("ruleMerges") ?: JSONArray()
         val operation = JSONObject().put("appId", appId).put("groupName", selected.first().group)
+            .put("createdAt", Instant.now().toString())
             .put("sourceFingerprints", JSONArray(selected.map { it.fingerprint }))
+            .put("sourceRules", JSONArray(selected.map { JSONObject(it.raw.toString()) }))
             .put("mergedRule", JSONObject(assessment.mergedRule.toString()))
         ops.put(operation); cfg.put("ruleMerges", ops)
         pendingMergeJson = cfg.toString(2) + "\n"
         mergeAssessment = assessment; mergeKind = "细分规则合并"
     }
 
+    fun prepareUndoLatestMerge() {
+        val cfg = JSONObject(mergeOpsText)
+        val ruleOps = cfg.optJSONArray("ruleMerges") ?: JSONArray()
+        val groupOps = cfg.optJSONArray("groupMerges") ?: JSONArray()
+        var latestType = ""
+        var latestIndex = -1
+        var latestTime = ""
+        for (i in 0 until ruleOps.length()) {
+            val time = ruleOps.optJSONObject(i)?.optString("createdAt").orEmpty()
+            if (time >= latestTime) { latestTime = time; latestType = "ruleMerges"; latestIndex = i }
+        }
+        for (i in 0 until groupOps.length()) {
+            val time = groupOps.optJSONObject(i)?.optString("createdAt").orEmpty()
+            if (time >= latestTime) { latestTime = time; latestType = "groupMerges"; latestIndex = i }
+        }
+        if (latestIndex < 0) { error = "没有可撤销的合并记录"; return }
+        if (latestType == "ruleMerges") ruleOps.remove(latestIndex) else groupOps.remove(latestIndex)
+        cfg.put("ruleMerges", ruleOps); cfg.put("groupMerges", groupOps)
+        pendingMergeJson = cfg.toString(2) + "\n"
+        mergeKind = "撤销最近一次合并（重新构建后恢复原规则）"
+    }
     fun prepareSelectedGroupMerge(items: List<RMGroup>) {
         if (items.size < 2) { error = "请至少选择两个规则组"; return }
         val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
@@ -488,7 +513,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                         else {
                             val cfg = JSONObject(mergeOpsText)
                             val ops = cfg.optJSONArray("groupMerges") ?: JSONArray()
-                            ops.put(JSONObject().put("appId", appId).put("sourceGroupNames", JSONArray(sources)).put("targetName", target))
+                            ops.put(JSONObject().put("appId", appId).put("sourceGroupNames", JSONArray(sources))
+                                .put("targetName", target).put("createdAt", Instant.now().toString())
+                                .put("sourceGroups", JSONArray(groupMergePending.map { JSONObject(it.raw.toString()) })))
                             cfg.put("groupMerges", ops)
                             val body = cfg.toString(2) + "\n"
                             saveMergeOperations(body, "merge groups: ${sources.joinToString(",")}")
