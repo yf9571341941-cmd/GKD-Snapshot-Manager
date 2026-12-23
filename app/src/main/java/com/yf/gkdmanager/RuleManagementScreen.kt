@@ -599,7 +599,7 @@ private object RMApi {
             .header("Authorization", "Bearer $token").get().build()
         rmHttp.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (res.code == 404) return "{\\"overrides\\":[]}" to null
+            if (res.code == 404) return "{\"overrides\":[]}" to null
             if (!res.isSuccessful) error("改名配置读取失败 HTTP ${res.code}: ${msg(body)}")
             val json = JSONObject(body)
             val raw = Base64.decode(json.getString("content").replace("\\n", ""), Base64.DEFAULT)
