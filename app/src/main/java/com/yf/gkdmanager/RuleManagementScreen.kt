@@ -110,7 +110,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     }
                     val deleted = (0 until deletedRules.length()).any { i ->
                         val x = deletedRules.optJSONObject(i)
-                        x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
+                        x?.optString("appId") == id && x.optString("groupName") == originalGroupName && x.optString("fingerprint") == fp
                     }
                     if (!hidden && !deleted) {
                         val rule = re.asJsonObject
@@ -536,7 +536,7 @@ pending?.let {
                                             enabled = !busy
                                         )
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text("规则 ${index + 1} · Key ${rule.key}", fontWeight = FontWeight.Medium)
+                                            Text("${rule.displayGroup} · 规则 ${index + 1} · Key ${rule.key}", fontWeight = FontWeight.Medium)
                                             Text(rule.matches, style = MaterialTheme.typography.bodySmall)
                                             Text("指纹：${rule.fingerprint.take(16)}", style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
