@@ -545,6 +545,32 @@ private object RMApi {
             return body
         }
     }
+    fun readNameConfig(token: String): Pair<String, String?> {
+        val req = Request.Builder().url(RM_NAME_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token").get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code == 404) return "{\\"overrides\\":[]}" to null
+            if (!res.isSuccessful) error("改名配置读取失败 HTTP ${res.code}: ${msg(body)}")
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
+        }
+    }
+    fun writeNameConfig(token: String, content: String, sha: String?, info: String): Pair<String, String> {
+        val body = JSONObject().put("message", "chore: rule manager - $info")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val req = Request.Builder().url(RM_NAME_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        rmHttp.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("改名配置提交失败 HTTP ${res.code}: ${msg(text)}")
+            val json = JSONObject(text)
+            return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
+        }
+    }
     fun readConfig(token: String): Pair<String, String?> {
         val req = Request.Builder().url(RM_API).header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer $token").get().build()
