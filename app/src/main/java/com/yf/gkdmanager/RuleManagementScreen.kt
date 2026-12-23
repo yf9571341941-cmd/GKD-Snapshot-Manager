@@ -20,13 +20,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
+private const val RM_NAME_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/group-name-overrides.json"
+private const val RM_MERGE_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/merge-operations.json"
 private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
 private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
-private data class RMRule(val group: String, val matches: String, val key: String, val fingerprint: String)
-private data class RMGroup(val name: String, val count: Int)
+private data class RMRule(val group: String, val displayGroup: String, val matches: String, val key: String, val fingerprint: String, val raw: JsonObject)
+private data class RMGroup(val name: String, val originalName: String, val count: Int, val raw: JsonObject)
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
 
@@ -40,6 +43,19 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var source by remember { mutableStateOf<String?>(null) }
     var configText by remember { mutableStateOf("{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}") }
     var configSha by remember { mutableStateOf<String?>(null) }
+    var nameOverridesText by remember { mutableStateOf("{\"overrides\":[]}") }
+    var nameOverridesSha by remember { mutableStateOf<String?>(null) }
+    var mergeOpsText by remember { mutableStateOf("{\"ruleMerges\":[],\"groupMerges\":[]}") }
+    var mergeOpsSha by remember { mutableStateOf<String?>(null) }
+    var selectedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var groupMergeTarget by remember { mutableStateOf("") }
+    var undoMergeConfirm by remember { mutableStateOf(false) }
+    var groupMergePending by remember { mutableStateOf<List<RMGroup>>(emptyList()) }
+    var mergeAssessment by remember { mutableStateOf<RMMergeAssessment?>(null) }
+    var mergeKind by remember { mutableStateOf("") }
+    var pendingMergeJson by remember { mutableStateOf<String?>(null) }
+    var renameGroup by remember { mutableStateOf<RMGroup?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var excludedApps by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var excludedGroups by remember { mutableStateOf<List<RMExcludedGroup>>(emptyList()) }
@@ -61,7 +77,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
 
-    fun refresh(text: String, config: String, id: String) {
+    fun refresh(text: String, config: String, id: String, nameConfig: String = nameOverridesText) {
         val root = JsonParser.parseString(text).asJsonObject
         val cfg = JSONObject(config)
         val hiddenGroups = cfg.optJSONArray("excludedGroups") ?: JSONArray()
@@ -69,38 +85,53 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         val deletedApps = cfg.optJSONArray("deletedApps") ?: JSONArray()
         val deletedGroups = cfg.optJSONArray("deletedGroups") ?: JSONArray()
         val deletedRules = cfg.optJSONArray("deletedRules") ?: JSONArray()
+        val overrideArray = JSONObject(nameConfig).optJSONArray("overrides") ?: JSONArray()
+        val reverseNames = mutableMapOf<String, String>()
+        for (i in 0 until overrideArray.length()) {
+            val item = overrideArray.optJSONObject(i) ?: continue
+            if (item.optString("appId") == id) {
+                val original = item.optString("originalName")
+                val renamed = item.optString("newName")
+                if (original.isNotBlank() && renamed.isNotBlank()) reverseNames[renamed] = original
+            }
+        }
         val app = root.getAsJsonArray("apps")?.firstOrNull { it.asJsonObject.get("id")?.asString == id }?.asJsonObject
         val visibleGroups = mutableListOf<RMGroup>()
         rules = buildList {
             (app?.getAsJsonArray("groups") ?: JsonArray()).forEach { ge ->
                 val group = ge.asJsonObject
-                val groupName = group.get("name")?.asString ?: "未命名规则组"
+                val sourceGroupName = group.get("name")?.asString ?: "未命名规则组"
+                val originalGroupName = reverseNames[sourceGroupName] ?: sourceGroupName
+                val groupName = (0 until overrideArray.length()).asSequence()
+                    .mapNotNull { overrideArray.optJSONObject(it) }
+                    .firstOrNull { it.optString("appId") == id && it.optString("originalName") == originalGroupName }
+                    ?.optString("newName")?.takeIf { it.isNotBlank() } ?: sourceGroupName
                 val groupHidden = (0 until hiddenGroups.length()).any { i ->
                     val x = hiddenGroups.optJSONObject(i)
-                    x?.optString("appId") == id && x.optString("groupName") == groupName
+                    x?.optString("appId") == id && x.optString("groupName") == originalGroupName
                 }
                 val groupDeleted = (0 until deletedGroups.length()).any { i ->
                     val x = deletedGroups.optJSONObject(i)
-                    x?.optString("appId") == id && x.optString("groupName") == groupName
+                    x?.optString("appId") == id && x.optString("groupName") == originalGroupName
                 }
                 if (groupHidden || groupDeleted) return@forEach
                 val visibleRules = group.getAsJsonArray("rules") ?: JsonArray()
-                visibleGroups += RMGroup(groupName, visibleRules.size())
+                visibleGroups += RMGroup(groupName, originalGroupName, visibleRules.size(), group.deepCopy())
                 visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
                     val hidden = (0 until hiddenRules.length()).any { i ->
                         val x = hiddenRules.optJSONObject(i)
-                        x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
+                        x?.optString("appId") == id && x.optString("groupName") == originalGroupName && x.optString("fingerprint") == fp
                     }
                     val deleted = (0 until deletedRules.length()).any { i ->
                         val x = deletedRules.optJSONObject(i)
-                        x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
+                        x?.optString("appId") == id && x.optString("groupName") == originalGroupName && x.optString("fingerprint") == fp
                     }
                     if (!hidden && !deleted) {
                         val rule = re.asJsonObject
                         val matches = rule.get("matches")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
                             ?: rule.get("anyMatches")?.toString() ?: "(无 matches)"
-                        add(RMRule(groupName, matches, rule.get("key")?.toString() ?: "—", fp))
+                        add(RMRule(originalGroupName, groupName, matches, rule.get("key")?.toString() ?: "—", fp, rule.deepCopy()))
                     }
                 }
             }
@@ -228,11 +259,15 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             try {
                 val dist = withContext(Dispatchers.IO) { RMApi.readDist() }
                 val cfg = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
+                val names = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
+                val merges = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
                 val root = JsonParser.parseString(dist).asJsonObject
                 source = dist; configText = cfg.first; configSha = cfg.second
+                nameOverridesText = names.first; nameOverridesSha = names.second
+                mergeOpsText = merges.first; mergeOpsSha = merges.second
                 refreshAppLists(dist, configText)
                 if (appId !in appList.map { it.second }) appId = appList.firstOrNull()?.second.orEmpty()
-                if (appId.isNotBlank()) refresh(dist, configText, appId) else rules = emptyList()
+                if (appId.isNotBlank()) refresh(dist, configText, appId, nameOverridesText) else rules = emptyList()
                 onTokenChange(secret)
                 status = "已读取完整主订阅：${appList.size} 个可管理应用。当前应用 ${rules.size} 条规则。"
             } catch (t: Throwable) { error = t.message ?: "读取完整主订阅失败" }
@@ -307,7 +342,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     appId = appList.firstOrNull()?.second.orEmpty()
                     rules = emptyList()
                 }
-                if (appId.isNotBlank()) refresh(source ?: "", configText, appId)
+                if (appId.isNotBlank()) refresh(source ?: "", configText, appId, nameOverridesText)
                 status = "管理设置已保存，正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
                 launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
@@ -316,6 +351,80 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
     }
 
+    fun saveMergeOperations(body: String, info: String) {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val latest = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
+                if (latest.second != mergeOpsSha) throw IllegalStateException("合并配置已被其他操作更新，请重新读取后再操作。")
+                val result = withContext(Dispatchers.IO) { RMApi.writeMergeConfig(secret.trim(), body, mergeOpsSha, info) }
+                mergeOpsText = body; mergeOpsSha = result.second
+                pendingMergeJson = null; mergeAssessment = null; groupMergePending = emptyList()
+                selectedRuleIds = emptySet(); selectedGroupIds = emptySet()
+                status = "合并操作已保存，正在重新生成完整主订阅。"
+                buildProgress = SubscriptionBuildProgress("等待构建启动", "合并配置已提交，正在等待 GitHub Actions…")
+                launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
+            } catch (t: Throwable) { error = t.message ?: "保存合并操作失败" }
+            finally { busy = false }
+        }
+    }
+
+    fun prepareSelectedRuleMerge() {
+        val selected = rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }
+        if (selected.size < 2) { error = "请至少选择两条细分规则"; return }
+        if (selected.map { it.group }.distinct().size != 1) { error = "细分规则合并暂不支持跨规则组"; return }
+        val sameGroup = rules.filter { it.group == selected.first().group }.map { it.raw }
+        val assessment = rmAssessRuleMerge(selected.map { it.raw }, sameGroup)
+        if (!assessment.compatible || assessment.mergedRule == null) { error = assessment.reasons.joinToString("\n"); return }
+        val cfg = JSONObject(mergeOpsText)
+        val ops = cfg.optJSONArray("ruleMerges") ?: JSONArray()
+        val operation = JSONObject().put("appId", appId).put("groupName", selected.first().group)
+            .put("createdAt", Instant.now().toString())
+            .put("sourceFingerprints", JSONArray(selected.map { it.fingerprint }))
+            .put("sourceRules", JSONArray(selected.map { JSONObject(it.raw.toString()) }))
+            .put("mergedRule", JSONObject(assessment.mergedRule.toString()))
+        ops.put(operation); cfg.put("ruleMerges", ops)
+        pendingMergeJson = cfg.toString(2) + "\n"
+        mergeAssessment = assessment; mergeKind = "细分规则合并"
+    }
+
+    fun prepareUndoLatestMerge() {
+        val cfg = JSONObject(mergeOpsText)
+        val ruleOps = cfg.optJSONArray("ruleMerges") ?: JSONArray()
+        val groupOps = cfg.optJSONArray("groupMerges") ?: JSONArray()
+        var latestType = ""
+        var latestIndex = -1
+        var latestTime = ""
+        for (i in 0 until ruleOps.length()) {
+            val time = ruleOps.optJSONObject(i)?.optString("createdAt").orEmpty()
+            if (time >= latestTime) { latestTime = time; latestType = "ruleMerges"; latestIndex = i }
+        }
+        for (i in 0 until groupOps.length()) {
+            val time = groupOps.optJSONObject(i)?.optString("createdAt").orEmpty()
+            if (time >= latestTime) { latestTime = time; latestType = "groupMerges"; latestIndex = i }
+        }
+        if (latestIndex < 0) { error = "没有可撤销的合并记录"; return }
+        if (latestType == "ruleMerges") ruleOps.remove(latestIndex) else groupOps.remove(latestIndex)
+        cfg.put("ruleMerges", ruleOps); cfg.put("groupMerges", groupOps)
+        pendingMergeJson = cfg.toString(2) + "\n"
+        mergeKind = "撤销最近一次合并（重新构建后恢复原规则）"
+    }
+    fun prepareSelectedGroupMerge(items: List<RMGroup>) {
+        if (items.size < 2) { error = "请至少选择两个规则组"; return }
+        val sourceNames = items.map { it.originalName }
+        val nameArray = JSONObject(nameOverridesText).optJSONArray("overrides") ?: JSONArray()
+        val conflictingOverrides = (0 until nameArray.length()).mapNotNull { nameArray.optJSONObject(it) }
+            .filter { it.optString("appId") == appId && it.optString("originalName") in sourceNames.drop(1) }
+        if (conflictingOverrides.isNotEmpty()) {
+            error = "所选规则组中有非目标组已改名。请先恢复这些规则组的原名称，再执行合并。"
+            return
+        }
+        val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
+        if (!assessment.compatible) { error = assessment.reasons.joinToString("\\n"); return }
+        groupMergePending = items
+        groupMergeTarget = items.first().originalName
+        mergeAssessment = assessment
+    }
     confirmRule?.let { r ->
         AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("选择规则操作") },
             text = { Text("${r.group}\n${r.matches}\n\n排除后可在已排除列表恢复；永久删除会持续从整合订阅中移除。") },
@@ -341,7 +450,120 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             TextButton(onClick = { prepareChange(null, true); confirmApp = false }) { Text("永久删除") }
         } },
         dismissButton = { TextButton(onClick = { confirmApp = false }) { Text("取消") } })
-    pending?.let {
+            renameGroup?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renameGroup = null },
+                title = { Text("修改规则组名称") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("原名称：${target.originalName}")
+                        OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("新规则组名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text("只修改规则组名称，不改变规则条件、动作或 Key。", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val newName = renameText.trim()
+                        val duplicate = groups.any { it.originalName != target.originalName && it.name.equals(newName, true) }
+                        if (newName.isBlank()) error = "规则组名称不能为空"
+                        else if (duplicate) error = "该应用中已有同名规则组，请更换名称"
+                        else {
+                            val cfg = JSONObject(nameOverridesText)
+                            val old = cfg.optJSONArray("overrides") ?: JSONArray()
+                            val kept = JSONArray()
+                            for (i in 0 until old.length()) {
+                                val item = old.optJSONObject(i) ?: continue
+                                if (!(item.optString("appId") == appId && item.optString("originalName") == target.originalName)) kept.put(item)
+                            }
+                            if (newName != target.originalName) kept.put(JSONObject().put("appId", appId).put("originalName", target.originalName).put("newName", newName))
+                            cfg.put("overrides", kept)
+                            val body = cfg.toString(2) + "\n"
+                            renameGroup = null
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val latest = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
+                                    if (latest.second != nameOverridesSha) throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作。")
+                                    val result = withContext(Dispatchers.IO) { RMApi.writeNameConfig(secret.trim(), body, nameOverridesSha, "rename group ${target.originalName}") }
+                                    nameOverridesText = body; nameOverridesSha = result.second
+                                    source?.let { refresh(it, configText, appId, nameOverridesText) }
+                                    status = "规则组名称已保存，正在重新生成主订阅。"
+                                    buildProgress = SubscriptionBuildProgress("等待构建启动", "改名配置已提交，正在等待 GitHub Actions…")
+                                    launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
+                                } catch (t: Throwable) { error = t.message ?: "规则组改名提交失败" }
+                                finally { busy = false }
+                            }
+                        }
+                    }, enabled = !busy) { Text("保存改名") }
+                },
+                dismissButton = { TextButton(onClick = { renameGroup = null }) { Text("取消") } }
+            )
+        }
+        if (groupMergePending.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { groupMergePending = emptyList(); mergeAssessment = null },
+                title = { Text("规则组合并风险评估") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("风险：${mergeAssessment?.risk ?: "未知"}")
+                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text("所选规则组：${groupMergePending.joinToString("、") { it.name }}")
+                        OutlinedTextField(value = groupMergeTarget, onValueChange = { groupMergeTarget = it }, label = { Text("合并后的规则组名称") }, singleLine = true)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val target = groupMergeTarget.trim()
+                        val sources = groupMergePending.map { it.originalName }
+                        val collision = groups.any { it.originalName !in sources && it.name.equals(target, true) }
+                        if (target.isBlank()) error = "合并后的规则组名称不能为空"
+                        else if (collision) error = "该应用中已有同名规则组"
+                        else {
+                            val cfg = JSONObject(mergeOpsText)
+                            val ops = cfg.optJSONArray("groupMerges") ?: JSONArray()
+                            ops.put(JSONObject().put("appId", appId).put("sourceGroupNames", JSONArray(sources))
+                                .put("targetName", target).put("createdAt", Instant.now().toString())
+                                .put("sourceGroups", JSONArray(groupMergePending.map { JSONObject(it.raw.toString()) })))
+                            cfg.put("groupMerges", ops)
+                            val body = cfg.toString(2) + "\n"
+                            saveMergeOperations(body, "merge groups: ${sources.joinToString(",")}")
+                        }
+                    }, enabled = !busy) { Text("确认合并") }
+                },
+                dismissButton = { TextButton(onClick = { groupMergePending = emptyList(); mergeAssessment = null }) { Text("取消") } }
+            )
+        }
+        if (pendingMergeJson != null && groupMergePending.isEmpty() && mergeAssessment != null) {
+            AlertDialog(
+                onDismissRequest = { pendingMergeJson = null; mergeAssessment = null },
+                title = { Text("细分规则合并风险评估") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("风险：${mergeAssessment?.risk ?: "未知"}")
+                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text("合并后会将多个简单 matches 选择器转换为 anyMatches（OR）；不兼容规则已禁止提交。")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pendingMergeJson?.let { saveMergeOperations(it, mergeKind) } }, enabled = !busy && mergeAssessment?.compatible == true) { Text("确认提交") } },
+                dismissButton = { TextButton(onClick = { pendingMergeJson = null; mergeAssessment = null }) { Text("取消") } }
+            )
+        }
+        if (undoMergeConfirm) {
+            AlertDialog(
+                onDismissRequest = { undoMergeConfirm = false },
+                title = { Text("撤销最近一次合并？") },
+                text = { Text("将移除最近一条合并操作记录，并重新构建主订阅。原规则数据已保存在合并记录中；撤销后会从原始订阅规则重新生成。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        undoMergeConfirm = false
+                        prepareUndoLatestMerge()
+                        pendingMergeJson?.let { saveMergeOperations(it, mergeKind) }
+                    }, enabled = !busy) { Text("确认撤销") }
+                },
+                dismissButton = { TextButton(onClick = { undoMergeConfirm = false }) { Text("取消") } }
+            )
+        }
+pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
             text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
             confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
@@ -404,7 +626,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     appList.filter { appSearch.isBlank() || it.first.contains(appSearch, true) || it.second.contains(appSearch, true) }
                         .take(100).forEach { (name, id) ->
                             DropdownMenuItem(text = { Text("$name · $id") }, onClick = {
-                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id) }; expanded = false
+                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id, nameOverridesText) }; expanded = false
                             })
                         }
                 }
@@ -413,28 +635,51 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
                 Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
             }
+            val mergeCount = (JSONObject(mergeOpsText).optJSONArray("ruleMerges")?.length() ?: 0) +
+                (JSONObject(mergeOpsText).optJSONArray("groupMerges")?.length() ?: 0)
+            if (mergeCount > 0) {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("已保存合并记录：$mergeCount 条")
+                        TextButton(onClick = { undoMergeConfirm = true }, enabled = !busy) { Text("撤销最近一次") }
+                    }
+                }
+            }
             if (groups.isNotEmpty()) {
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
                 if (selectedRuleIds.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("已选择 ${selectedRuleIds.size} 条规则", fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 TextButton(onClick = {
                                     prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, false)
-                                }, enabled = !busy) { Text("排除所选") }
+                                }, enabled = !busy) { Text("排除") }
                                 TextButton(onClick = {
                                     prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, true)
-                                }, enabled = !busy) { Text("永久删除所选") }
-                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空选择") }
+                                }, enabled = !busy) { Text("删除") }
+                                TextButton(onClick = { prepareSelectedRuleMerge() }, enabled = !busy) { Text("安全合并") }
+                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空") }
                             }
+                        }
+                    }
+                }
+                if (selectedGroupIds.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("已选择 ${selectedGroupIds.size} 个规则组")
+                            TextButton(onClick = { prepareSelectedGroupMerge(groups.filter { it.originalName in selectedGroupIds }) }, enabled = !busy) { Text("安全合并所选组") }
+                            TextButton(onClick = { selectedGroupIds = emptySet() }) { Text("清空") }
                         }
                     }
                 }
                 groups.forEach { group ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Checkbox(checked = group.originalName in selectedGroupIds, onCheckedChange = { checked ->
+                                    selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
+                                }, enabled = !busy)
                                 Column(Modifier.weight(1f)) {
                                     Text(group.name, fontWeight = FontWeight.Medium)
                                     Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
@@ -442,10 +687,11 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                 TextButton(onClick = {
                                     expandedGroup = if (expandedGroup == group.name) null else group.name
                                 }, enabled = !busy) { Text(if (expandedGroup == group.name) "收起规则" else "查看规则") }
-                                TextButton(onClick = { confirmGroup = group.name }, enabled = !busy) { Text("排除 / 删除") }
+                                TextButton(onClick = { confirmGroup = group.originalName }, enabled = !busy) { Text("排除 / 删除") }
+                                TextButton(onClick = { renameGroup = group; renameText = group.name }, enabled = !busy) { Text("改名") }
                             }
                             if (expandedGroup == group.name) {
-                                val groupRules = rules.filter { it.group == group.name }
+                                val groupRules = rules.filter { it.group == group.originalName }
                                 val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
@@ -468,7 +714,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                             enabled = !busy
                                         )
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text("规则 ${index + 1} · Key ${rule.key}", fontWeight = FontWeight.Medium)
+                                            Text("${rule.displayGroup} · 规则 ${index + 1} · Key ${rule.key}", fontWeight = FontWeight.Medium)
                                             Text(rule.matches, style = MaterialTheme.typography.bodySmall)
                                             Text("指纹：${rule.fingerprint.take(16)}", style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -524,6 +770,58 @@ private object RMApi {
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("完整主订阅读取失败 HTTP ${res.code}")
             return body
+        }
+    }
+    fun readNameConfig(token: String): Pair<String, String?> {
+        val req = Request.Builder().url(RM_NAME_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token").get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code == 404) return "{\"overrides\":[]}" to null
+            if (!res.isSuccessful) error("改名配置读取失败 HTTP ${res.code}: ${msg(body)}")
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
+        }
+    }
+    fun writeNameConfig(token: String, content: String, sha: String?, info: String): Pair<String, String> {
+        val body = JSONObject().put("message", "chore: rule manager - $info")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val req = Request.Builder().url(RM_NAME_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        rmHttp.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("改名配置提交失败 HTTP ${res.code}: ${msg(text)}")
+            val json = JSONObject(text)
+            return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
+        }
+    }
+    fun readMergeConfig(token: String): Pair<String, String?> {
+        val req = Request.Builder().url(RM_MERGE_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token").get().build()
+        rmHttp.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (res.code == 404) return "{\"ruleMerges\":[],\"groupMerges\":[]}" to null
+            if (!res.isSuccessful) error("合并配置读取失败 HTTP ${res.code}: ${msg(body)}")
+            val json = JSONObject(body)
+            val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+            return raw.toString(Charsets.UTF_8) to json.getString("sha")
+        }
+    }
+    fun writeMergeConfig(token: String, content: String, sha: String?, info: String): Pair<String, String> {
+        val body = JSONObject().put("message", "chore: rule manager - $info")
+            .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val req = Request.Builder().url(RM_MERGE_API).header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        rmHttp.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) error("合并配置提交失败 HTTP ${res.code}: ${msg(text)}")
+            val json = JSONObject(text)
+            return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
         }
     }
     fun readConfig(token: String): Pair<String, String?> {
