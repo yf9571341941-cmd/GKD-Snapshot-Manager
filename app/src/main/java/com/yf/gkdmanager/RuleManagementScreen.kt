@@ -69,6 +69,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
     var appSearch by remember { mutableStateOf("") }
+    var groupSearch by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("读取完整主订阅后，可按应用管理规则。") }
@@ -650,7 +651,35 @@ pending?.let {
                 }
             }
             if (groups.isNotEmpty()) {
+                val query = groupSearch.trim()
+                val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
+                    group.name.contains(query, ignoreCase = true) ||
+                        group.originalName.contains(query, ignoreCase = true) ||
+                        rules.any { rule ->
+                            rule.group == group.originalName &&
+                                (rule.matches.contains(query, ignoreCase = true) ||
+                                    rule.key.contains(query, ignoreCase = true) ||
+                                    rule.displayGroup.contains(query, ignoreCase = true) ||
+                                    rule.raw.toString().contains(query, ignoreCase = true))
+                        }
+                }
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = groupSearch,
+                    onValueChange = { groupSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("搜索规则组 / 规则关键词") },
+                    placeholder = { Text("输入规则名称、matches、Key 等关键词") },
+                    trailingIcon = {
+                        if (groupSearch.isNotEmpty()) TextButton(onClick = { groupSearch = "" }) { Text("清空") }
+                    }
+                )
+                Text(
+                    if (query.isBlank()) "共 " + groups.size + " 个规则组" else "找到 " + visibleGroups.size + " / " + groups.size + " 个规则组",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (selectedRuleIds.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -677,7 +706,7 @@ pending?.let {
                         }
                     }
                 }
-                groups.forEach { group ->
+                visibleGroups.forEach { group ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -726,10 +755,22 @@ pending?.let {
                                 ) { Text("改名", maxLines = 1) }
                             }
                             if (expandedGroup == group.name) {
-                                val groupRules = rules.filter { it.group == group.originalName }
-                                val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
+                                val allGroupRules = rules.filter { it.group == group.originalName }
+                                val groupRules = if (query.isBlank()) allGroupRules else allGroupRules.filter { rule ->
+                                    rule.matches.contains(query, ignoreCase = true) ||
+                                        rule.key.contains(query, ignoreCase = true) ||
+                                        rule.displayGroup.contains(query, ignoreCase = true) ||
+                                        rule.raw.toString().contains(query, ignoreCase = true) ||
+                                        group.name.contains(query, ignoreCase = true) ||
+                                        group.originalName.contains(query, ignoreCase = true)
+                                }
+                                val groupIds = allGroupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        if (query.isBlank()) "组内细分规则（" + groupRules.size + " 条）"
+                                        else "匹配的细分规则（" + groupRules.size + " 条）",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                     TextButton(onClick = {
                                         tapFeedback()
                                         selectedRuleIds = if (groupIds.all { it in selectedRuleIds }) selectedRuleIds - groupIds
