@@ -7,6 +7,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.gson.*
@@ -38,6 +40,8 @@ private data class RMRuleMergeCandidate(val groupName: String, val rules: List<R
 @Composable
 internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val hapticFeedback = LocalHapticFeedback.current
+    fun tapFeedback() { hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     // 避免每次输入都因父级 token 更新而重建输入状态，导致光标跳动和退格异常。
     var secret by remember { mutableStateOf(token) }
@@ -66,6 +70,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
     var appSearch by remember { mutableStateOf("") }
+    var groupSearch by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("读取完整主订阅后，可按应用管理规则。") }
@@ -685,6 +690,18 @@ pending?.let {
                 }
             }
             if (groups.isNotEmpty()) {
+                val query = groupSearch.trim()
+                val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
+                    group.name.contains(query, ignoreCase = true) ||
+                        group.originalName.contains(query, ignoreCase = true) ||
+                        rules.any { rule ->
+                            rule.group == group.originalName &&
+                                (rule.matches.contains(query, ignoreCase = true) ||
+                                    rule.key.contains(query, ignoreCase = true) ||
+                                    rule.displayGroup.contains(query, ignoreCase = true) ||
+                                    rule.raw.toString().contains(query, ignoreCase = true))
+                        }
+                }
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
                 OutlinedButton(
                     onClick = { scanMergeCandidates() },
@@ -718,6 +735,22 @@ pending?.let {
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = groupSearch,
+                    onValueChange = { groupSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("搜索规则组 / 规则关键词") },
+                    placeholder = { Text("输入规则名称、matches、Key 等关键词") },
+                    trailingIcon = {
+                        if (groupSearch.isNotEmpty()) TextButton(onClick = { groupSearch = "" }) { Text("清空") }
+                    }
+                )
+                Text(
+                    if (query.isBlank()) "共 " + groups.size + " 个规则组" else "找到 " + visibleGroups.size + " / " + groups.size + " 个规则组",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (selectedRuleIds.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -744,29 +777,73 @@ pending?.let {
                         }
                     }
                 }
-                groups.forEach { group ->
+                visibleGroups.forEach { group ->
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Checkbox(checked = group.originalName in selectedGroupIds, onCheckedChange = { checked ->
-                                    selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
-                                }, enabled = !busy)
-                                Column(Modifier.weight(1f)) {
-                                    Text(group.name, fontWeight = FontWeight.Medium)
-                                    Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Checkbox(
+                                    checked = group.originalName in selectedGroupIds,
+                                    onCheckedChange = { checked ->
+                                        tapFeedback()
+                                        selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
+                                    },
+                                    enabled = !busy
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(group.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                    Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = {
+                                    tapFeedback()
                                     expandedGroup = if (expandedGroup == group.name) null else group.name
-                                }, enabled = !busy) { Text(if (expandedGroup == group.name) "收起规则" else "查看规则") }
-                                TextButton(onClick = { confirmGroup = group.originalName }, enabled = !busy) { Text("排除 / 删除") }
-                                TextButton(onClick = { renameGroup = group; renameText = group.name }, enabled = !busy) { Text("改名") }
+                                }, enabled = !busy) {
+                                    Text(if (expandedGroup == group.name) "收起" else "展开", maxLines = 1)
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { tapFeedback(); expandedGroup = if (expandedGroup == group.name) null else group.name },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("查看规则", maxLines = 1) }
+                                TextButton(
+                                    onClick = { tapFeedback(); confirmGroup = group.originalName },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1.25f)
+                                ) { Text("排除 / 删除", maxLines = 1) }
+                                TextButton(
+                                    onClick = { tapFeedback(); renameGroup = group; renameText = group.name },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(0.8f)
+                                ) { Text("改名", maxLines = 1) }
                             }
                             if (expandedGroup == group.name) {
-                                val groupRules = rules.filter { it.group == group.originalName }
-                                val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
+                                val allGroupRules = rules.filter { it.group == group.originalName }
+                                val groupRules = if (query.isBlank()) allGroupRules else allGroupRules.filter { rule ->
+                                    rule.matches.contains(query, ignoreCase = true) ||
+                                        rule.key.contains(query, ignoreCase = true) ||
+                                        rule.displayGroup.contains(query, ignoreCase = true) ||
+                                        rule.raw.toString().contains(query, ignoreCase = true) ||
+                                        group.name.contains(query, ignoreCase = true) ||
+                                        group.originalName.contains(query, ignoreCase = true)
+                                }
+                                val groupIds = allGroupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        if (query.isBlank()) "组内细分规则（" + groupRules.size + " 条）"
+                                        else "匹配的细分规则（" + groupRules.size + " 条）",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                     TextButton(onClick = {
+                                        tapFeedback()
                                         selectedRuleIds = if (groupIds.all { it in selectedRuleIds }) selectedRuleIds - groupIds
                                             else selectedRuleIds + groupIds
                                     }, enabled = !busy) {
@@ -779,6 +856,7 @@ pending?.let {
                                         Checkbox(
                                             checked = "${rule.group}|${rule.fingerprint}" in selectedRuleIds,
                                             onCheckedChange = { checked ->
+                                                tapFeedback()
                                                 val id = "${rule.group}|${rule.fingerprint}"
                                                 selectedRuleIds = if (checked) selectedRuleIds + id else selectedRuleIds - id
                                             },
@@ -790,7 +868,7 @@ pending?.let {
                                             Text("指纹：${rule.fingerprint.take(16)}", style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        TextButton(onClick = { confirmRule = rule }, enabled = !busy) { Text("管理") }
+                                        TextButton(onClick = { tapFeedback(); confirmRule = rule }, enabled = !busy) { Text("管理") }
                                     }
                                 }
                             }
