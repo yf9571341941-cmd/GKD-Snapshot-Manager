@@ -349,6 +349,49 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         }
     }
 
+    fun saveMergeOperations(body: String, info: String) {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val latest = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
+                if (latest.second != mergeOpsSha) throw IllegalStateException("合并配置已被其他操作更新，请重新读取后再操作。")
+                val result = withContext(Dispatchers.IO) { RMApi.writeMergeConfig(secret.trim(), body, mergeOpsSha, info) }
+                mergeOpsText = body; mergeOpsSha = result.second
+                pendingMergeJson = null; mergeAssessment = null; groupMergePending = emptyList()
+                selectedRuleIds = emptySet(); selectedGroupIds = emptySet()
+                status = "合并操作已保存，正在重新生成完整主订阅。"
+                buildProgress = SubscriptionBuildProgress("等待构建启动", "合并配置已提交，正在等待 GitHub Actions…")
+                launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
+            } catch (t: Throwable) { error = t.message ?: "保存合并操作失败" }
+            finally { busy = false }
+        }
+    }
+
+    fun prepareSelectedRuleMerge() {
+        val selected = rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }
+        if (selected.size < 2) { error = "请至少选择两条细分规则"; return }
+        if (selected.map { it.group }.distinct().size != 1) { error = "细分规则合并暂不支持跨规则组"; return }
+        val sameGroup = rules.filter { it.group == selected.first().group }.map { it.raw }
+        val assessment = rmAssessRuleMerge(selected.map { it.raw }, sameGroup)
+        if (!assessment.compatible || assessment.mergedRule == null) { error = assessment.reasons.joinToString("\\n"); return }
+        val cfg = JSONObject(mergeOpsText)
+        val ops = cfg.optJSONArray("ruleMerges") ?: JSONArray()
+        val operation = JSONObject().put("appId", appId).put("groupName", selected.first().group)
+            .put("sourceFingerprints", JSONArray(selected.map { it.fingerprint }))
+            .put("mergedRule", JSONObject(assessment.mergedRule.toString()))
+        ops.put(operation); cfg.put("ruleMerges", ops)
+        pendingMergeJson = cfg.toString(2) + "\\n"
+        mergeAssessment = assessment; mergeKind = "细分规则合并"
+    }
+
+    fun prepareSelectedGroupMerge(items: List<RMGroup>) {
+        if (items.size < 2) { error = "请至少选择两个规则组"; return }
+        val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
+        if (!assessment.compatible) { error = assessment.reasons.joinToString("\\n"); return }
+        groupMergePending = items
+        groupMergeTarget = items.first().originalName
+        mergeAssessment = assessment
+    }
     confirmRule?.let { r ->
         AlertDialog(onDismissRequest = { confirmRule = null }, title = { Text("选择规则操作") },
             text = { Text("${r.group}\n${r.matches}\n\n排除后可在已排除列表恢复；永久删除会持续从整合订阅中移除。") },
