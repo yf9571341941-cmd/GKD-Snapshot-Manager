@@ -697,14 +697,11 @@ pending?.let {
                                     Text(group.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                                     Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = {
+                                TextButton(onClick = {
                                     tapFeedback()
                                     expandedGroup = if (expandedGroup == group.name) null else group.name
                                 }, enabled = !busy) {
-                                    Icon(
-                                        imageVector = if (expandedGroup == group.name) androidx.compose.material.icons.Icons.Default.ExpandLess else androidx.compose.material.icons.Icons.Default.ExpandMore,
-                                        contentDescription = if (expandedGroup == group.name) "收起规则" else "展开规则"
-                                    )
+                                    Text(if (expandedGroup == group.name) "收起" else "展开", maxLines = 1)
                                 }
                             }
                             Row(
