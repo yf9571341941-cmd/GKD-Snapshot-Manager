@@ -74,28 +74,39 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         val deletedApps = cfg.optJSONArray("deletedApps") ?: JSONArray()
         val deletedGroups = cfg.optJSONArray("deletedGroups") ?: JSONArray()
         val deletedRules = cfg.optJSONArray("deletedRules") ?: JSONArray()
+        val overrideArray = JSONObject(nameConfig).optJSONArray("overrides") ?: JSONArray()
+        val reverseNames = mutableMapOf<String, String>()
+        for (i in 0 until overrideArray.length()) {
+            val item = overrideArray.optJSONObject(i) ?: continue
+            if (item.optString("appId") == id) {
+                val original = item.optString("originalName")
+                val renamed = item.optString("newName")
+                if (original.isNotBlank() && renamed.isNotBlank()) reverseNames[renamed] = original
+            }
+        }
         val app = root.getAsJsonArray("apps")?.firstOrNull { it.asJsonObject.get("id")?.asString == id }?.asJsonObject
         val visibleGroups = mutableListOf<RMGroup>()
         rules = buildList {
             (app?.getAsJsonArray("groups") ?: JsonArray()).forEach { ge ->
                 val group = ge.asJsonObject
                 val groupName = group.get("name")?.asString ?: "未命名规则组"
+                val originalGroupName = reverseNames[groupName] ?: groupName
                 val groupHidden = (0 until hiddenGroups.length()).any { i ->
                     val x = hiddenGroups.optJSONObject(i)
-                    x?.optString("appId") == id && x.optString("groupName") == groupName
+                    x?.optString("appId") == id && x.optString("groupName") == originalGroupName
                 }
                 val groupDeleted = (0 until deletedGroups.length()).any { i ->
                     val x = deletedGroups.optJSONObject(i)
-                    x?.optString("appId") == id && x.optString("groupName") == groupName
+                    x?.optString("appId") == id && x.optString("groupName") == originalGroupName
                 }
                 if (groupHidden || groupDeleted) return@forEach
                 val visibleRules = group.getAsJsonArray("rules") ?: JsonArray()
-                visibleGroups += RMGroup(groupName, groupName, visibleRules.size())
+                visibleGroups += RMGroup(groupName, originalGroupName, visibleRules.size())
                 visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
                     val hidden = (0 until hiddenRules.length()).any { i ->
                         val x = hiddenRules.optJSONObject(i)
-                        x?.optString("appId") == id && x.optString("groupName") == groupName && x.optString("fingerprint") == fp
+                        x?.optString("appId") == id && x.optString("groupName") == originalGroupName && x.optString("fingerprint") == fp
                     }
                     val deleted = (0 until deletedRules.length()).any { i ->
                         val x = deletedRules.optJSONObject(i)
@@ -105,7 +116,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                         val rule = re.asJsonObject
                         val matches = rule.get("matches")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }
                             ?: rule.get("anyMatches")?.toString() ?: "(无 matches)"
-                        add(RMRule(groupName, matches, rule.get("key")?.toString() ?: "—", fp))
+                        add(RMRule(originalGroupName, groupName, matches, rule.get("key")?.toString() ?: "—", fp))
                     }
                 }
             }
