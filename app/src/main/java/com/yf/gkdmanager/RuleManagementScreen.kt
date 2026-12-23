@@ -540,6 +540,21 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 dismissButton = { TextButton(onClick = { pendingMergeJson = null; mergeAssessment = null }) { Text("取消") } }
             )
         }
+        if (undoMergeConfirm) {
+            AlertDialog(
+                onDismissRequest = { undoMergeConfirm = false },
+                title = { Text("撤销最近一次合并？") },
+                text = { Text("将移除最近一条合并操作记录，并重新构建主订阅。原规则数据已保存在合并记录中；撤销后会从原始订阅规则重新生成。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        undoMergeConfirm = false
+                        prepareUndoLatestMerge()
+                        pendingMergeJson?.let { saveMergeOperations(it, mergeKind) }
+                    }, enabled = !busy) { Text("确认撤销") }
+                },
+                dismissButton = { TextButton(onClick = { undoMergeConfirm = false }) { Text("取消") } }
+            )
+        }
 pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
             text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
@@ -611,6 +626,16 @@ pending?.let {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
                 Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
+            }
+            val mergeCount = (JSONObject(mergeOpsText).optJSONArray("ruleMerges")?.length() ?: 0) +
+                (JSONObject(mergeOpsText).optJSONArray("groupMerges")?.length() ?: 0)
+            if (mergeCount > 0) {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("已保存合并记录：$mergeCount 条")
+                        TextButton(onClick = { undoMergeConfirm = true }, enabled = !busy) { Text("撤销最近一次") }
+                    }
+                }
             }
             if (groups.isNotEmpty()) {
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
