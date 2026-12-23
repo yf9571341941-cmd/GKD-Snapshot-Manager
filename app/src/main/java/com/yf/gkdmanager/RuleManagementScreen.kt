@@ -359,7 +359,56 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             TextButton(onClick = { prepareChange(null, true); confirmApp = false }) { Text("永久删除") }
         } },
         dismissButton = { TextButton(onClick = { confirmApp = false }) { Text("取消") } })
-    pending?.let {
+            renameGroup?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renameGroup = null },
+                title = { Text("修改规则组名称") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("原名称：${target.originalName}")
+                        OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("新规则组名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text("只修改规则组名称，不改变规则条件、动作或 Key。", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val newName = renameText.trim()
+                        val duplicate = groups.any { it.originalName != target.originalName && it.name.equals(newName, true) }
+                        if (newName.isBlank()) error = "规则组名称不能为空"
+                        else if (duplicate) error = "该应用中已有同名规则组，请更换名称"
+                        else {
+                            val cfg = JSONObject(nameOverridesText)
+                            val old = cfg.optJSONArray("overrides") ?: JSONArray()
+                            val kept = JSONArray()
+                            for (i in 0 until old.length()) {
+                                val item = old.optJSONObject(i) ?: continue
+                                if (!(item.optString("appId") == appId && item.optString("originalName") == target.originalName)) kept.put(item)
+                            }
+                            if (newName != target.originalName) kept.put(JSONObject().put("appId", appId).put("originalName", target.originalName).put("newName", newName))
+                            cfg.put("overrides", kept)
+                            val body = cfg.toString(2) + "\\n"
+                            renameGroup = null
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val latest = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
+                                    if (latest.second != nameOverridesSha) throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作。")
+                                    val result = withContext(Dispatchers.IO) { RMApi.writeNameConfig(secret.trim(), body, nameOverridesSha, "rename group ${target.originalName}") }
+                                    nameOverridesText = body; nameOverridesSha = result.second
+                                    source?.let { refresh(it, configText, appId, nameOverridesText) }
+                                    status = "规则组名称已保存，正在重新生成主订阅。"
+                                    buildProgress = SubscriptionBuildProgress("等待构建启动", "改名配置已提交，正在等待 GitHub Actions…")
+                                    launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
+                                } catch (t: Throwable) { error = t.message ?: "规则组改名提交失败" }
+                                finally { busy = false }
+                            }
+                        }
+                    }, enabled = !busy) { Text("保存改名") }
+                },
+                dismissButton = { TextButton(onClick = { renameGroup = null }) { Text("取消") } }
+            )
+        }
+pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
             text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
             confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
