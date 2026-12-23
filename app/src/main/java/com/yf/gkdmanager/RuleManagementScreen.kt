@@ -23,10 +23,11 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
+private const val RM_NAME_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/group-name-overrides.json"
 private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
 private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
-private data class RMRule(val group: String, val matches: String, val key: String, val fingerprint: String)
-private data class RMGroup(val name: String, val count: Int)
+private data class RMRule(val group: String, val displayGroup: String, val matches: String, val key: String, val fingerprint: String)
+private data class RMGroup(val name: String, val originalName: String, val count: Int)
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
 
@@ -40,6 +41,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var source by remember { mutableStateOf<String?>(null) }
     var configText by remember { mutableStateOf("{\"excludedApps\":[],\"excludedGroups\":[],\"excludedRules\":[]}") }
     var configSha by remember { mutableStateOf<String?>(null) }
+    var nameOverridesText by remember { mutableStateOf("{\"overrides\":[]}") }
+    var nameOverridesSha by remember { mutableStateOf<String?>(null) }
+    var renameGroup by remember { mutableStateOf<RMGroup?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var appList by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var excludedApps by remember { mutableStateOf<List<Pair<String,String>>>(emptyList()) }
     var excludedGroups by remember { mutableStateOf<List<RMExcludedGroup>>(emptyList()) }
@@ -61,7 +66,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
 
-    fun refresh(text: String, config: String, id: String) {
+    fun refresh(text: String, config: String, id: String, nameConfig: String = nameOverridesText) {
         val root = JsonParser.parseString(text).asJsonObject
         val cfg = JSONObject(config)
         val hiddenGroups = cfg.optJSONArray("excludedGroups") ?: JSONArray()
@@ -85,7 +90,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 }
                 if (groupHidden || groupDeleted) return@forEach
                 val visibleRules = group.getAsJsonArray("rules") ?: JsonArray()
-                visibleGroups += RMGroup(groupName, visibleRules.size())
+                visibleGroups += RMGroup(groupName, groupName, visibleRules.size())
                 visibleRules.forEach { re ->
                     val fp = rmFingerprint(re)
                     val hidden = (0 until hiddenRules.length()).any { i ->
