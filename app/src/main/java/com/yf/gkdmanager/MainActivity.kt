@@ -674,6 +674,34 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                 }
+        buildProgress?.let { p ->
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("主订阅构建：${p.phase}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(p.detail, style = MaterialTheme.typography.bodySmall)
+                                p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
+                                if (p.finished && p.success == true) {
+                                    Text("GitHub Actions 构建已完成。请到 GKD 更新订阅；实际加载和点击效果仍需在 GKD 中验证。", color = MaterialTheme.colorScheme.primary)
+                                }
+                                p.runUrl?.let { url ->
+                                    TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+                item {
+                    Text(
+                        "提交只写入自定义规则源文件；主订阅构建仍由原仓库 GitHub Actions 负责。",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
                 if (showClearSnapshotConfirm) {
             AlertDialog(
                 onDismissRequest = { showClearSnapshotConfirm = false },
@@ -712,34 +740,6 @@ private fun SnapshotManagerScreen() {
                 dismissButton = { TextButton(onClick = { showClearStagingConfirm = false }) { Text("取消") } }
             )
         }
-        buildProgress?.let { p ->
-                    item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("主订阅构建：${p.phase}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(p.detail, style = MaterialTheme.typography.bodySmall)
-                                p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
-                                if (p.finished && p.success == true) {
-                                    Text("GitHub Actions 构建已完成。请到 GKD 更新订阅；实际加载和点击效果仍需在 GKD 中验证。", color = MaterialTheme.colorScheme.primary)
-                                }
-                                p.runUrl?.let { url ->
-                                    TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
-                                }
-                            }
-                        }
-                    }
-                }
-                item {
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-                item {
-                    Text(
-                        "提交只写入自定义规则源文件；主订阅构建仍由原仓库 GitHub Actions 负责。",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-            }
             }
         }
     }
