@@ -24,8 +24,8 @@ object SubscriptionRuleValidator {
                     val key = rule.get("key")?.asInt ?: error("规则组 $name 存在非数字或缺失 key")
                     require(keys.add(key)) { "规则组 $name 存在重复 key=$key" }
                     require(!rule.get("matches")?.asString.isNullOrBlank()) { "规则组 $name 的规则 $key 缺少 matches" }
-                    val action = rule.get("action")?.asString ?: "click"
-                    require(action in setOf("click", "clickCenter", "longClick", "longClickCenter", "back", "none")) { "规则组 $name 的规则 $key action 不受支持：$action" }
+                    val actionElement = rule.get("action")
+                    require(actionElement == null || (actionElement.isJsonPrimitive && actionElement.asJsonPrimitive.isString && actionElement.asString.isNotBlank())) { "规则组 $name 的规则 $key action 类型错误" }
                     if (action == "clickCenter" && rule.has("position")) {
                         val pos = rule.getAsJsonObject("position")
                         require(pos.has("x") && pos.has("y")) { "规则组 $name 的坐标规则缺少 position.x/y" }
