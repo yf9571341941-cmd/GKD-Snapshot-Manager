@@ -1311,6 +1311,16 @@ private object RMApi {
         }
         val baseRef = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/ref/heads/main")
         val parentSha = baseRef.getJSONObject("object").getString("sha")
+        // Recheck after resolving the parent commit: a concurrent write between the
+        // initial read and ref lookup must never be overwritten by this bundle.
+        val confirmedExclusions = readConfig(token)
+        val confirmedNames = readNameConfig(token)
+        val confirmedMerges = readMergeConfig(token)
+        if (confirmedExclusions.second != expectedExclusionsSha ||
+            confirmedNames.second != expectedNamesSha ||
+            confirmedMerges.second != expectedMergesSha) {
+            error("准备原子提交期间检测到管理配置变化，本次未写入任何文件；请重新读取后重试。")
+        }
         val parent = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/commits/$parentSha")
         val baseTree = parent.getJSONObject("tree").getString("sha")
 
