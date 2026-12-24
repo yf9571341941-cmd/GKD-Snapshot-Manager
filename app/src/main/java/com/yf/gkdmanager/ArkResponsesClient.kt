@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 internal object ArkResponsesClient {
     const val MODEL_ID = "doubao-seed-2-2-turbo-261215"
     private const val ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/responses"
+    @Volatile private var quotaBlocked = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -65,6 +66,7 @@ internal object ArkResponsesClient {
 
     private fun request(apiKey: String, prompt: String): Result {
         require(apiKey.isNotBlank()) { "请先填写火山方舟 API Key" }
+        check(!quotaBlocked) { "火山方舟额度已触发保护，本次运行期间已暂停云端请求；请检查额度后重新启动 App。" }
         val input = JsonArray().apply {
             add(JsonObject().apply {
                 addProperty("role", "user")
@@ -97,6 +99,7 @@ internal object ArkResponsesClient {
                     response.code == 401 || response.code == 403 -> "火山方舟认证失败，请检查 App 中保存的 API Key。"
                     else -> "火山方舟请求失败（HTTP ${response.code}），已回退本地解析。"
                 }
+                if (quota) quotaBlocked = true
                 throw ArkRequestException(message, quota)
             }
             val root = JsonParser.parseString(raw).asJsonObject
