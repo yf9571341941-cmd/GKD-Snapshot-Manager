@@ -105,8 +105,8 @@ internal object ArkResponsesClient {
             层级说明：selected_target 是用户选中的目标；ancestor_depth_N 是祖先链；sibling_of_target 是同父节点的兄弟；direct_child_of_target 是目标的直接子节点；nearby_container_child/grandchild 是相邻容器结构。
         """.trimIndent()
         var prompt = "$prefix\n节点数据：$payload\n" +
-            "逐个分析 targetNodeIds 中的目标，并指出证据节点 ID。区分快照可证明的事实、合理推测和无法确定的内容；说明最近可点击祖先、同级/子级是否存在可区分属性、歧义来源及缺失信息。" +
-            "不得编造属性、节点、GKD 选择器或点击行为，不得建议绕过本地唯一性校验；上下文不足时明确说明。只输出简体中文。"
+            "请只输出 JSON 对象，不要 Markdown。格式：{\\\"analysis\\\":\\\"简体中文分析\\\",\\\"recommendations\\\":[{\\\"targetNodeId\\\":数字,\\\"clickableAncestorId\\\":数字,\\\"reason\\\":\\\"依据\\\"}]}。" +
+            "逐个分析目标。仅当上下文中存在真实、可点击且位于目标祖先链上的节点时，才推荐其 ID；优先选择最合适的可点击祖先。targetNodeId 必须来自 targetNodeIds。不得输出选择器，不得编造 ID，不确定时不推荐。"
 
         if (prompt.length > MAX_PROMPT_CHARS) {
             val compactNodes = JsonArray()
