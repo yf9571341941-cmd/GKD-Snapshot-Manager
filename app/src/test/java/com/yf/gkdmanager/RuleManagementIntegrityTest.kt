@@ -53,6 +53,30 @@ class RuleManagementIntegrityTest {
     }
 
     @Test
+    fun deletingMergedGroupTombstonesEveryOriginalGroup() {
+        val merges = """{"ruleMerges":[],"groupMerges":[{"appId":"demo.app","sourceGroupNames":["A","B"],"targetName":"Combined","sourceGroups":[{"name":"A","rules":[]},{"name":"B","rules":[]}]}],"selectorRepairs":[]}"""
+        val result = RuleManagementIntegrity.cleanup(emptyExclusions, emptyNames, merges, "demo.app", "Combined")
+        assertTrue(result.exclusions.contains("\"groupName\":\"A\""))
+        assertTrue(result.exclusions.contains("\"groupName\":\"B\""))
+        assertFalse(result.mergeOperations.contains("sourceGroupNames"))
+        assertTrue(RuleManagementIntegrity.validate(result.exclusions, result.nameOverrides, result.mergeOperations).valid)
+    }
+
+    @Test
+    fun deletingRuleFromMergedGroupMapsFingerprintToOriginalGroup() {
+        val ruleA = """{"key":1,"matches":"[text=A]"}"""
+        val keepA = """{"key":2,"matches":"[text=Keep]"}"""
+        val ruleB = """{"key":3,"matches":"[text=B]"}"""
+        val fp = rmFingerprint(com.google.gson.JsonParser.parseString(ruleA))
+        val merges = """{"ruleMerges":[],"groupMerges":[{"appId":"demo.app","sourceGroupNames":["A","B"],"targetName":"Combined","sourceGroups":[{"name":"A","rules":[$ruleA,$keepA]},{"name":"B","rules":[$ruleB]}]}],"selectorRepairs":[]}"""
+        val result = RuleManagementIntegrity.cleanup(emptyExclusions, emptyNames, merges, "demo.app", "Combined", setOf(fp))
+        assertTrue(result.exclusions.contains("\"groupName\":\"A\""))
+        assertTrue(result.exclusions.contains(fp))
+        assertFalse(result.exclusions.contains("\"groupName\":\"Combined\""))
+        assertTrue(RuleManagementIntegrity.validate(result.exclusions, result.nameOverrides, result.mergeOperations).valid)
+    }
+
+    @Test
     fun validatorFindsDanglingMergeAndRenameReferences() {
         val exclusions = """{"deletedApps":["demo.app"],"deletedGroups":[],"deletedRules":[]}"""
         val names = """{"overrides":[{"appId":"demo.app","originalName":"G","newName":"G2"}]}"""
