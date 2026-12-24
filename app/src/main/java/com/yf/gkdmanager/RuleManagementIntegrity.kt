@@ -131,8 +131,10 @@ internal object RuleManagementIntegrity {
                     ?: throw IllegalArgumentException("该规则组来自组合并，但缺少原始组数据；请先撤销组合并，再删除细分规则。")
                 sourceGroups.forEachIndexed { index, sourceGroup ->
                     if (!sourceGroup.isJsonObject) return@forEachIndexed
+                    val sourceNames = groupMerge.get("sourceGroupNames")?.takeIf { it.isJsonArray }?.asJsonArray
+                    val fallbackName = sourceNames?.takeIf { it.size() > index }?.get(index)?.asString
                     val sourceName = sourceGroup.asJsonObject.get("name")?.asString
-                        ?: groupMerge.get("sourceGroupNames")?.asJsonArray?.getOrNull(index)?.asString
+                        ?: fallbackName
                         ?: throw IllegalArgumentException("组合并记录缺少源规则组名称，无法安全定位待删除规则。")
                     sourceGroup.asJsonObject.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { sourceRule ->
                         val fp = fingerprint(sourceRule)
