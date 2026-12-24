@@ -67,6 +67,7 @@ private fun SnapshotManagerScreen() {
     var arkBusy by remember { mutableStateOf(false) }
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
+    var arkAutoAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
     var mode by remember { mutableStateOf("new") }
     var newTitle by remember { mutableStateOf("") }
     var existingTitle by remember { mutableStateOf("") }
@@ -229,7 +230,27 @@ private fun SnapshotManagerScreen() {
                     }
                 }
                 if (invalid.isNotEmpty()) {
-                    error = "有 ${invalid.size} 个所选节点无法唯一定位。文字节点必须能关联到唯一的可点击父节点；请换选节点或使用坐标模式。"
+                    val autoKey = "${snap.packageName}:" + invalid.map { it.id }.sorted().joinToString(",")
+                    val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
+                    if (savedKey.isNotBlank() && autoKey !in arkAutoAttempted) {
+                        arkAutoAttempted = arkAutoAttempted + autoKey
+                        arkBusy = true
+                        arkAnalysis = "本地无法唯一定位，正在调用火山方舟分析节点层级…"
+                        scope.launch {
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    ArkResponsesClient.analyzeAmbiguity(savedKey, snap.packageName, snap.allNodes, invalid.map { it.id }.toSet())
+                                }
+                                arkAnalysis = result.text
+                                ArkApiKeyVault.save(context, savedKey)
+                                arkStatus = "本地解析未能唯一定位，方舟结构分析已完成；仍需本地唯一性校验通过才能生成规则。"
+                            } catch (t: Throwable) {
+                                arkAnalysis = t.message ?: "方舟分析失败；请继续使用本地解析或调整节点。"
+                                arkStatus = arkAnalysis.orEmpty()
+                            } finally { arkBusy = false }
+                        }
+                    }
+                    error = "有 ${invalid.size} 个所选节点无法唯一定位。已显示实际组合选择器匹配数；AI 仅提供结构分析，不能替代唯一性校验。请查看 AI 分析结果或调整节点。"
                     return
                 }
             }
