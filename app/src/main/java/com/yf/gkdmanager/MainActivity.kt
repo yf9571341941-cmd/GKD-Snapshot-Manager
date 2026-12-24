@@ -528,7 +528,7 @@ private fun SnapshotManagerScreen() {
                     GkdRuleCertification.certifyMergedSubscription(stagedRules, mergedContent)
                 }
                 if (!uploadCertification.passed) {
-                    throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\\n" + uploadCertification.displayText())
+                    throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\n" + uploadCertification.displayText())
                 }
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
                 subscriptionText = mergedContent
