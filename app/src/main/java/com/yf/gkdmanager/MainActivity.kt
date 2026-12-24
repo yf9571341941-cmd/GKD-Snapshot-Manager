@@ -93,7 +93,7 @@ private fun findTextAnchor(
     val candidates = snapshot.allNodes.mapNotNull { node ->
         if (!node.visible || !node.enabled) return@mapNotNull null
         val bounds = node.bounds ?: return@mapNotNull null
-        if (parentBounds != null && !parentBounds.contains(bounds)) return@mapNotNull null
+        if (parentBounds != null && !(bounds.left >= parentBounds.left && bounds.top >= parentBounds.top && bounds.right <= parentBounds.right && bounds.bottom <= parentBounds.bottom)) return@mapNotNull null
         val linked = TextLinkedRuleBuilder.build(snapshot, node) ?: return@mapNotNull null
         val contains = bounds.contains(targetX, targetY)
         val distance = kotlin.math.hypot(
