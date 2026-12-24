@@ -26,7 +26,7 @@ internal data class RuleHealthReport(
 }
 
 internal object RuleHealthChecker {
-    private val boundsPattern = Regex("""\\?\[bounds\s*=\s*\\?["'](-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\?["']\]""")
+    private val boundsPattern = Regex("""\\?\[bounds\s*=\s*\\?["'](-?\d+)\\s*,\\s*(-?\d+)\\s*,\\s*(-?\d+)\\s*,\\s*(-?\d+)\\?["']\]""")
 
     fun inspect(source: String, appIdFilter: String? = null): RuleHealthReport {
         val root = JsonParser.parseString(source).asJsonObject
