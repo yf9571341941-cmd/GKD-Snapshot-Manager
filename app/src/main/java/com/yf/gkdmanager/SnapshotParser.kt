@@ -106,6 +106,12 @@ data class SnapshotNode(
         if (d != null && desc != d) return false
         if (t != null && text != t) return false
         if (selector.contains("[clickable=true]") && !clickable) return false
+        Regex("""\[visibleToUser=(true|false)\]""").find(selector)?.groupValues?.get(1)?.toBooleanStrictOrNull()?.let {
+            if (visible != it) return false
+        }
+        Regex("""\[longClickable=(true|false)\]""").find(selector)?.groupValues?.get(1)?.toBooleanStrictOrNull()?.let {
+            if (longClickable != it) return false
+        }
         val coordinateValues = listOf("left", "top", "right", "bottom").map { key ->
             Regex("""\[$key=(-?\d+)\]""").find(selector)?.groupValues?.get(1)?.toIntOrNull()
         }
@@ -218,7 +224,7 @@ object SnapshotParser {
                     bounds = parseBounds(attr.get("bounds") ?: node.get("bounds"))
                         ?: parseBounds(attr)
                         ?: parseBounds(node),
-                    parentId = node.int("parentId") ?: node.int("parent"),
+                    parentId = node.int("pid") ?: node.int("parentId") ?: node.int("parent"),
                     childCount = node.int("childCount") ?: node.getAsJsonArray("children")?.size() ?: 0,
                     longClickable = attr.bool("longClickable") ?: false,
                     enabled = attr.bool("enabled") ?: true
