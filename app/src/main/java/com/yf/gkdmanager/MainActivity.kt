@@ -88,7 +88,10 @@ private fun SnapshotManagerScreen() {
             scope.launch {
                 try {
                     val parsed = withContext(Dispatchers.IO) {
-                        SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
+                        SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip").also {
+                            // 预热选择器匹配统计，避免首次滚动/点选时在主线程执行全量计算。
+                            it.selectorChecks
+                        }
                     }
                     snapshot = parsed
                     // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
