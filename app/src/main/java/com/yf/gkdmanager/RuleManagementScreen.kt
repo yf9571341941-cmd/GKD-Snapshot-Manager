@@ -315,18 +315,29 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         try {
             val cfg = JSONObject(mergeOpsText)
             val operations = cfg.optJSONArray("selectorRepairs") ?: JSONArray()
+            val overrides = JSONObject(nameOverridesText).optJSONArray("overrides") ?: JSONArray()
+            fun sourceGroupName(issue: RuleHealthIssue): String {
+                for (i in 0 until overrides.length()) {
+                    val item = overrides.optJSONObject(i) ?: continue
+                    if (item.optString("appId") == issue.appId && item.optString("newName") == issue.groupName) {
+                        return item.optString("originalName", issue.groupName.orEmpty())
+                    }
+                }
+                return issue.groupName.orEmpty()
+            }
             var added = 0
             issues.forEach { issue ->
+                val originalGroupName = sourceGroupName(issue)
                 val exists = (0 until operations.length()).any { i ->
                     val old = operations.optJSONObject(i)
                     old?.optString("appId") == issue.appId &&
-                        old.optString("groupName") == issue.groupName &&
+                        old.optString("groupName") == originalGroupName &&
                         old.optString("sourceFingerprint") == issue.fingerprint
                 }
                 if (!exists) {
                     operations.put(JSONObject()
                         .put("appId", issue.appId)
-                        .put("groupName", issue.groupName)
+                        .put("groupName", originalGroupName)
                         .put("sourceFingerprint", issue.fingerprint)
                         .put("repairedFingerprint", issue.repairedFingerprint)
                         .put("createdAt", Instant.now().toString()))
