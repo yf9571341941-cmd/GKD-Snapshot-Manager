@@ -345,10 +345,6 @@ private fun SnapshotManagerScreen() {
         error = null
         scope.launch {
             try {
-                val uploadCertification = withContext(Dispatchers.IO) { GkdRuleCertification.certify(stagedRules) }
-                if (!uploadCertification.passed) {
-                    throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\\n" + uploadCertification.displayText())
-                }
                 val mergedContent = withContext(Dispatchers.Default) {
                     val root = JsonParser.parseString(source).asJsonObject
                     val apps = root.getAsJsonArray("apps") ?: JsonArray().also { root.add("apps", it) }
@@ -366,11 +362,17 @@ private fun SnapshotManagerScreen() {
                             it.asJsonObject.get("name")?.asString == item.groupName
                         }?.asJsonObject
                         val target = group ?: JsonObject().apply {
+                            val nextGroupKey = (groups.mapNotNull { entry -> runCatching { entry.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
+                            addProperty("key", nextGroupKey)
                             addProperty("name", item.groupName)
                             addProperty("enable", true)
                             addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
                             if (item.activityId.isNotBlank()) addProperty("activityIds", item.activityId)
                             add("rules", JsonArray())
+                        }
+                        if (!target.has("key")) {
+                            val nextGroupKey = (groups.mapNotNull { entry -> runCatching { entry.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
+                            target.addProperty("key", nextGroupKey)
                         }
                         val rules = target.getAsJsonArray("rules") ?: JsonArray().also { target.add("rules", it) }
                         val candidate = item.rule.deepCopy()
@@ -398,6 +400,12 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                     GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n"
+                }
+                val uploadCertification = withContext(Dispatchers.IO) {
+                    GkdRuleCertification.certifyMergedSubscription(stagedRules, mergedContent)
+                }
+                if (!uploadCertification.passed) {
+                    throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\\n" + uploadCertification.displayText())
                 }
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
                 subscriptionText = mergedContent
