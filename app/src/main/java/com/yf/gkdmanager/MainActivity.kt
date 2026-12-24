@@ -339,9 +339,11 @@ private fun SnapshotManagerScreen() {
                                 add("groups", JsonArray())
                             }.also { apps.add(it) }
                         val groups = app.getAsJsonArray("groups") ?: JsonArray().also { app.add("groups", it) }
-                        val group = if (item.mode == "merge") groups.firstOrNull {
+                        // Multiple staged rules may target the same newly-created group.
+                        // Reuse the group added by the first staged rule instead of creating one group per rule.
+                        val group = groups.firstOrNull {
                             it.asJsonObject.get("name")?.asString == item.groupName
-                        }?.asJsonObject else null
+                        }?.asJsonObject
                         val target = group ?: JsonObject().apply {
                             addProperty("name", item.groupName)
                             addProperty("enable", true)
