@@ -29,11 +29,18 @@ data class SnapshotNode(
     fun selectorCandidates(): List<String> {
         val type = className.substringAfterLast('.').ifBlank { "View" }
         val result = linkedSetOf<String>()
+        // Prefer stable semantic attributes over screen coordinates.
         viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
         desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
         text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
-        if (clickable) result += "@$type[clickable=true]"
-        bounds?.let { result += "@$type[clickable=true][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]" }
+        if (clickable) {
+            result += "@$type[clickable=true]"
+            result += "@$type[clickable=true][visibleToUser=$visible][enabled=$enabled][longClickable=$longClickable]"
+            bounds?.let {
+                result += "@$type[clickable=true][visibleToUser=$visible][enabled=$enabled][longClickable=$longClickable][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]"
+                result += "@$type[clickable=true][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]"
+            }
+        }
         return result.toList()
     }
 
