@@ -196,7 +196,9 @@ object SnapshotParser {
                     if (isImage && screenshotBytes == null) screenshotBytes = bytes
                     else if (isJson && parsedRoot == null) {
                         parsedRoot = runCatching { JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject }
-                            .getOrNull()?.takeIf { it.has("nodes") && (it.has("appId") || it.has("appInfo")) }
+                            .getOrNull()?.takeIf { candidate ->
+                                runCatching { SnapshotStructureNormalizer.normalize(candidate) }.isSuccess
+                            }
                     }
                     if (screenshotBytes != null && parsedRoot != null) break
                 }
@@ -204,40 +206,21 @@ object SnapshotParser {
         }
 
         val root = parsedRoot ?: throw IllegalArgumentException(
-            (warnings + "没有找到包含 appId/appInfo 与 nodes 的 GKD 快照 JSON").joinToString("\n")
+            (warnings + "没有找到可识别的 GKD 快照 JSON（未发现受支持的节点集合结构）").joinToString("\n")
         )
-        val app = root.getAsJsonObject("appInfo")
-        val packageName = root.string("appId") ?: app?.string("id") ?: throw IllegalArgumentException("快照缺少应用包名")
-        val activity = root.string("activityId").orEmpty()
-        val allNodes = root.getAsJsonArray("nodes")?.mapNotNull { element ->
-            runCatching {
-                val node = element.asJsonObject
-                val attr = node.getAsJsonObject("attr") ?: node
-                SnapshotNode(
-                    id = node.int("id") ?: -1,
-                    className = attr.string("name") ?: attr.string("className") ?: "android.view.View",
-                    viewId = attr.string("id") ?: attr.string("vid") ?: attr.string("resourceId"),
-                    text = attr.string("text"),
-                    desc = attr.string("desc") ?: attr.string("contentDescription"),
-                    clickable = attr.bool("clickable") ?: false,
-                    visible = attr.bool("visibleToUser") ?: true,
-                    bounds = parseBounds(attr.get("bounds") ?: node.get("bounds"))
-                        ?: parseBounds(attr)
-                        ?: parseBounds(node),
-                    parentId = node.int("pid") ?: node.int("parentId") ?: node.int("parent"),
-                    childCount = node.int("childCount") ?: node.getAsJsonArray("children")?.size() ?: 0,
-                    longClickable = attr.bool("longClickable") ?: false,
-                    enabled = attr.bool("enabled") ?: true
-                )
-            }.getOrNull()
-        }.orEmpty()
+        val normalized = SnapshotStructureNormalizer.normalize(root)
+        warnings += normalized.warnings
+        if (normalized.packageName.isBlank()) {
+            throw IllegalArgumentException((warnings + "已识别节点结构，但快照缺少应用包名，无法安全生成订阅规则。").joinToString("\n"))
+        }
+        val allNodes = normalized.nodes
         val selectable = allNodes.filter { it.visible && (it.clickable || !it.text.isNullOrBlank() || !it.desc.isNullOrBlank()) }
         if (screenshotBytes == null) warnings += "压缩包中未找到截图图片；仍可使用下方控件列表选择。"
         val bitmap = screenshotBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         if (screenshotBytes != null && bitmap == null) warnings += "截图图片无法解码；仍可使用控件列表选择。"
         if (selectable.any { it.bounds == null }) warnings += "部分节点没有 bounds 坐标，无法在截图上精确命中这些节点。"
-        return SnapshotResult(displayName, root.string("id"), packageName, app?.string("name") ?: packageName,
-            activity, selectable, allNodes, bitmap, warnings)
+        return SnapshotResult(displayName, normalized.snapshotId, normalized.packageName, normalized.appName,
+            normalized.activityId, selectable, allNodes, bitmap, warnings.distinct())
     }
 
     private fun parseBounds(element: JsonElement?): NodeBounds? {
