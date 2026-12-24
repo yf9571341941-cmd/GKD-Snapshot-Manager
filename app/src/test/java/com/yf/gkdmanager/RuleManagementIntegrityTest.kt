@@ -77,6 +77,29 @@ class RuleManagementIntegrityTest {
     }
 
     @Test
+    fun deletingRepairedMergedRuleCascadesToOriginalSourceRules() {
+        val a1 = """{"key":1,"matches":"[text=A1]"}"""
+        val a2 = """{"key":2,"matches":"[text=A2]"}"""
+        val aKeep = """{"key":3,"matches":"[text=KeepA]"}"""
+        val b1 = """{"key":4,"matches":"[text=B1]"}"""
+        val bKeep = """{"key":5,"matches":"[text=KeepB]"}"""
+        val merged = """{"key":1,"anyMatches":["[text=A1]","[text=A2]"]}"""
+        val mergedFp = fingerprintForTest(merged)
+        val fp1 = rmFingerprint(com.google.gson.JsonParser.parseString(a1))
+        val fp2 = rmFingerprint(com.google.gson.JsonParser.parseString(a2))
+        val fpB = rmFingerprint(com.google.gson.JsonParser.parseString(b1))
+        val merges = """{"ruleMerges":[{"appId":"demo.app","groupName":"Combined","sourceFingerprints":["$fp1","$fp2"],"mergedRule":$merged}],"groupMerges":[{"appId":"demo.app","sourceGroupNames":["A","B"],"targetName":"Combined","sourceGroups":[{"name":"A","rules":[$a1,$a2,$aKeep]},{"name":"B","rules":[$b1,$bKeep]}]}],"selectorRepairs":[{"appId":"demo.app","groupName":"Combined","sourceFingerprint":"$mergedFp","repairedFingerprint":"repair-fp"}]}"""
+        val result = RuleManagementIntegrity.cleanup(emptyExclusions, emptyNames, merges, "demo.app", "Combined", setOf("repair-fp"))
+        assertFalse(result.mergeOperations.contains("ruleMerges\":[{"))
+        assertFalse(result.mergeOperations.contains("selectorRepairs\":[{"))
+        assertTrue(result.exclusions.contains(fp1))
+        assertTrue(result.exclusions.contains(fp2))
+        assertTrue(result.exclusions.contains(fpB))
+        assertTrue(result.exclusions.contains("\"groupName\":\"A\""))
+        assertTrue(result.exclusions.contains("\"groupName\":\"B\""))
+    }
+
+    @Test
     fun validatorFindsDanglingMergeAndRenameReferences() {
         val exclusions = """{"deletedApps":["demo.app"],"deletedGroups":[],"deletedRules":[]}"""
         val names = """{"overrides":[{"appId":"demo.app","originalName":"G","newName":"G2"}]}"""
