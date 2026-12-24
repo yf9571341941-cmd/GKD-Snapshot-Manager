@@ -467,29 +467,56 @@ private fun SnapshotManagerScreen() {
                             onFocusedNodeChange = { focusedNodeId = it },
                             coordinateMode = coordinateMode,
                             coordinatePoint = coordinatePoint,
-                            onCoordinateChange = { coordinatePoint = it },
+                            onCoordinateChange = { point ->
+                                coordinatePoint = point
+                                val anchor = findCoordinateAnchor(snap, point)
+                                selectedNodeIds = anchor?.let { setOf(it.node.id) } ?: emptySet()
+                                focusedNodeId = anchor?.node?.id
+                                status = if (anchor != null) "坐标已命中并自动勾选节点 N${anchor.node.id}（${anchor.node.displayName}），选择器在快照中唯一。" else "该坐标附近没有找到唯一可用节点，请调整点位。"
+                                error = if (anchor == null) "未找到唯一可用节点：请点在目标控件内部，或改用文字关联模式。" else null
+                            },
                             coordinateAnchorNodeId = coordinateAnchor?.node?.id,
                             selectorChecks = snap.selectorChecks,
                             screenshotOcrMode = screenshotOcrMode,
-                            onOcrTextRecognized = { recognized ->
+                            onOcrTextRecognized = { recognized, centerX, centerY ->
                                 if (recognized.isNotBlank()) {
                                     fun normalize(value: String) = value.trim().replace(Regex("\\s+"), "")
                                     val exact = snap.allNodes.filter { node ->
                                         listOfNotNull(node.text, node.desc).any { normalize(it) == normalize(recognized) }
                                     }
-                                    val usable = exact.filter { TextLinkedRuleBuilder.build(snap, it) != null }
-                                    if (usable.size == 1) {
-                                        selectedTextNodeIds = setOf(usable.single().id)
+                                    val usable = exact.mapNotNull { node ->
+                                        TextLinkedRuleBuilder.build(snap, node)?.let { node to it }
+                                    }
+                                    val targetX = centerX * (snap.screenshot?.width ?: 1)
+                                    val targetY = centerY * (snap.screenshot?.height ?: 1)
+                                    val ranked = usable.map { pair ->
+                                        val bounds = pair.first.bounds
+                                        val contains = bounds?.contains(targetX, targetY) == true
+                                        val distance = if (bounds == null) Float.MAX_VALUE else kotlin.math.hypot(
+                                            ((bounds.left + bounds.right) / 2f - targetX).toDouble(),
+                                            ((bounds.top + bounds.bottom) / 2f - targetY).toDouble()
+                                        ).toFloat()
+                                        Triple(pair, contains, distance)
+                                    }.sortedWith(compareByDescending<Triple<Pair<SnapshotNode, TextLinkedRule>, Boolean, Float>> { it.second }.thenBy { it.third })
+                                    val best = ranked.firstOrNull()
+                                    val unambiguous = best != null && (ranked.size == 1 ||
+                                        best.second && ranked.drop(1).none { it.second } ||
+                                        (!best.second && ranked.getOrNull(1)?.third?.let { it - best.third > 2f } == true))
+                                    if (unambiguous && best != null) {
+                                        selectedTextNodeIds = setOf(best.first.first.id)
                                         textAssociationMode = true
-                                        status = "OCR 已识别「$recognized」，并关联到快照节点 N${usable.single().id}。请检查规则预览。"
+                                        status = "OCR 已识别「$recognized」，自动勾选最近的可用文字节点 N${best.first.first.id}，关联父节点 N${best.first.second.clickParent.id}。"
                                         error = null
                                     } else {
                                         selectedTextNodeIds = emptySet()
                                         status = if (exact.isEmpty()) {
-                                            "OCR 识别到「$recognized」，但快照无完全匹配的文字/描述节点；不能仅凭图片文字生成 GKD 文字选择器。"
+                                            "OCR 识别到「$recognized」，但快照无完全匹配的文字/描述节点；不能仅凭图片文字生成规则。"
+                                        } else if (usable.isEmpty()) {
+                                            "OCR 识别到「$recognized」，但对应节点没有唯一可点击父节点。"
                                         } else {
-                                            "OCR 识别到「$recognized」，但匹配节点有歧义或没有唯一可点击父节点；为避免错误点击，禁止自动生成。"
+                                            "OCR 识别到「$recognized」，但有多个距离相近的可用节点；请在文字选项列表中手动选择。"
                                         }
+                                        error = status
                                     }
                                 } else {
                                     status = "没有识别到可用文字，请点击文字区域中央重试。"
