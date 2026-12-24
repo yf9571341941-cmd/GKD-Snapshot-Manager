@@ -71,6 +71,8 @@ private fun SnapshotManagerScreen() {
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
     var showArkAnalysisDialog by remember { mutableStateOf(false) }
+    var showMergeCautionDialog by remember { mutableStateOf(false) }
+    var mergeCautionReason by remember { mutableStateOf("") }
     var arkEnabled by remember {
         mutableStateOf(context.getSharedPreferences("ark_settings", Context.MODE_PRIVATE).getBoolean("enabled", true))
     }
@@ -406,7 +408,8 @@ private fun SnapshotManagerScreen() {
                 if (!titleAuditApproved) {
                     val auditKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
                     if (!arkEnabled || auditKey.isBlank()) {
-                        error = "本地结构检查未发现硬性错误，但无法确认标题组的功能分类是否匹配。请启用并配置方舟 AI 完成安全审核，或新建独立标题组。"
+                        mergeCautionReason = "本地硬性检查已通过，但未配置方舟 AI，无法自动判断功能分类。请确认目标标题组与新规则用途一致；确认后仍会执行本地结构复核。"
+                        showMergeCautionDialog = true
                         return
                     }
                     val selectedAtAudit = selectedNodeIds.toSet()
@@ -429,8 +432,11 @@ private fun SnapshotManagerScreen() {
                             } else if (decision == "SAFE") {
                                 status = "安全审核通过：${reasons.joinToString("；").ifBlank { "功能分类与组配置兼容" }}。正在生成预览…"
                                 buildPreview(aiAncestorOverrides, aiAttempted, true)
+                            } else if (decision == "UNCERTAIN") {
+                                mergeCautionReason = "AI 未发现明确的硬性冲突，但存在需要你确认的风险：${reasons.joinToString("；").ifBlank { "功能分类或适用范围证据不足" }}。\n请确认新规则与目标标题组属于同一功能类别，并接受新规则继承该组配置。"
+                                showMergeCautionDialog = true
                             } else {
-                                error = "安全添加未通过：${reasons.joinToString("；").ifBlank { "AI 无法确认兼容性" }}。请新建独立标题组。"
+                                error = "AI 判断新规则与目标标题组存在实质性不兼容：${reasons.joinToString("；").ifBlank { "功能类别或执行范围冲突" }}。请新建独立标题组。"
                             }
                         } catch (t: Throwable) {
                             error = "安全审核未能完成，已阻止合并：${t.message ?: "未知错误"}。你可以配置方舟 AI 后重试，或新建独立标题组。"
@@ -1154,6 +1160,22 @@ private fun SnapshotManagerScreen() {
                 title = { Text("AI 结构分析结果") },
                 text = { Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium) },
                 confirmButton = { TextButton(onClick = { showArkAnalysisDialog = false }) { Text("知道了") } }
+            )
+        }
+        if (showMergeCautionDialog) {
+            AlertDialog(
+                onDismissRequest = { showMergeCautionDialog = false },
+                title = { Text("合并风险确认") },
+                text = { Text(mergeCautionReason, style = MaterialTheme.typography.bodyMedium) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showMergeCautionDialog = false
+                        buildPreview(titleAuditApproved = true)
+                    }) { Text("确认仍然合并") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showMergeCautionDialog = false }) { Text("取消，改为新建标题") }
+                }
             )
         }
         if (showClearSnapshotConfirm) {
