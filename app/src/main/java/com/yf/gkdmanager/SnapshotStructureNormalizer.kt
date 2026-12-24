@@ -195,7 +195,9 @@ internal object SnapshotStructureNormalizer {
     private fun parentReference(node: JsonObject): String? {
         val sources = listOfNotNull(node.getAsJsonObject("attr"), node.getAsJsonObject("attrs"), node)
         return sources.firstNotNullOfOrNull { source ->
-            parentKeys.firstNotNullOfOrNull { key -> source.get(key)?.let(::referenceValue) }
+            parentKeys.firstNotNullOfOrNull { key ->
+                source.get(key)?.let(::referenceValue)?.takeUnless { it == "-1" }
+            }
         }
     }
 
