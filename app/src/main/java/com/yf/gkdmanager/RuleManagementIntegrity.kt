@@ -144,6 +144,7 @@ internal object RuleManagementIntegrity {
             }
 
             val targetDeletedFingerprints = ruleFingerprints.toMutableSet()
+            val derivedFingerprints = mutableSetOf<String>()
             // A repaired selector may have been produced from a merged rule. Expand its
             // source fingerprint before pruning rule-merge operations.
             val repairs = merges.get("selectorRepairs")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
@@ -153,7 +154,10 @@ internal object RuleManagementIntegrity {
                     op?.get("sourceFingerprint")?.asString in ruleFingerprints ||
                     op?.get("repairedFingerprint")?.asString in ruleFingerprints
                 )
-                if (affected) op?.get("sourceFingerprint")?.asString?.let { targetDeletedFingerprints.add(it) }
+                if (affected) {
+                    op?.get("repairedFingerprint")?.asString?.takeIf { it in ruleFingerprints }?.let { derivedFingerprints.add(it) }
+                    op?.get("sourceFingerprint")?.asString?.let { targetDeletedFingerprints.add(it) }
+                }
             }
             val ruleOps = merges.get("ruleMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val keptOps = JsonArray()
@@ -167,6 +171,7 @@ internal object RuleManagementIntegrity {
                         (mergedFp != null && mergedFp in targetDeletedFingerprints)
                     if (affected) {
                         removed++
+                        if (mergedFp != null && mergedFp in targetDeletedFingerprints) derivedFingerprints.add(mergedFp)
                         sources.filter { it.isJsonPrimitive }.forEach { targetDeletedFingerprints.add(it.asString) }
                     } else keptOps.add(item)
                 }
@@ -197,7 +202,7 @@ internal object RuleManagementIntegrity {
             if (groupMerge == null) {
                 targetDeletedFingerprints.forEach { addDeletedRule(groupName, it, deletedRules) }
             } else {
-                targetDeletedFingerprints.forEach { fp ->
+                targetDeletedFingerprints.filterNot { it in derivedFingerprints }.forEach { fp ->
                     val sourceNames = sourceGroupByFingerprint[fp].orEmpty()
                     if (sourceNames.isEmpty()) {
                         throw IllegalArgumentException("无法将规则指纹 $fp 映射回组合并前的源规则组；请先撤销组合并，再删除该规则。")
