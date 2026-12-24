@@ -46,7 +46,7 @@ internal fun SnapshotVisualPicker(
     coordinateAnchorNodeId: Int? = null,
     selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks,
     screenshotOcrMode: Boolean = false,
-    onOcrTextRecognized: (String, Float, Float) -> Unit = {}
+    onOcrTextRecognized: (String, Float, Float) -> Unit = { _, _, _ -> }
 ) {
     val bitmap = snapshot.screenshot
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
@@ -113,7 +113,7 @@ internal fun SnapshotVisualPicker(
                                     }
                                     .addOnFailureListener { failure ->
                                         ocrStatus = "OCR 识别失败：${failure.localizedMessage ?: "未知错误"}"
-                                        currentOnOcrTextRecognized("")
+                                        currentOnOcrTextRecognized("", (px / bitmap.width).coerceIn(0f, 1f), (py / bitmap.height).coerceIn(0f, 1f))
                                     }
                             } else if (coordinateMode) {
                                 currentOnCoordinateChange(CoordinatePoint(
