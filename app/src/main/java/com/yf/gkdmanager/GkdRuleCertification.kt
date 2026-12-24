@@ -1,6 +1,8 @@
 package com.yf.gkdmanager
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -97,6 +99,57 @@ internal object GkdRuleCertification {
             errors = errors,
             warnings = warnings
         )
+    }
+
+    fun certifyMergedSubscription(items: List<StagedRule>, mergedText: String): GkdCertificationReport {
+        val base = certify(items)
+        if (!base.passed) return base
+        val structuralErrors = mutableListOf<String>()
+        try {
+            val root = JsonParser.parseString(mergedText).asJsonObject
+            val apps = root.getAsJsonArray("apps") ?: throw IllegalArgumentException("订阅缺少 apps 数组")
+            items.map { it.appId }.distinct().forEach appLoop@{ appId ->
+                val app = apps.firstOrNull { runCatching { it.asJsonObject.get("id")?.asString == appId }.getOrDefault(false) }?.asJsonObject
+                if (app == null) {
+                    structuralErrors += "$appId：合并后的订阅中找不到应用"
+                    return@appLoop
+                }
+                val groups = app.getAsJsonArray("groups") ?: JsonArray()
+                val groupKeys = mutableListOf<Int>()
+                groups.forEach groupLoop@{ element ->
+                    val group = runCatching { element.asJsonObject }.getOrNull() ?: return@groupLoop
+                    val key = runCatching { group.get("key")?.asInt }.getOrNull()
+                    if (key == null) structuralErrors += "$appId / ${group.get("name")?.asString ?: "未命名规则组"}：规则组缺少有效整数 key"
+                    else groupKeys += key
+                }
+                val duplicatedGroupKeys = groupKeys.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+                if (duplicatedGroupKeys.isNotEmpty()) structuralErrors += "$appId：规则组 key 重复：${duplicatedGroupKeys.joinToString("、")}"
+
+                items.filter { it.appId == appId }.map { it.groupName }.distinct().forEach groupNameLoop@{ groupName ->
+                    val group = groups.firstOrNull { runCatching { it.asJsonObject.get("name")?.asString == groupName }.getOrDefault(false) }?.asJsonObject
+                    if (group == null) {
+                        structuralErrors += "$appId / $groupName：合并后找不到目标规则组"
+                        return@groupNameLoop
+                    }
+                    val rules = group.getAsJsonArray("rules") ?: JsonArray()
+                    val ruleKeys = mutableListOf<Int>()
+                    rules.forEach ruleLoop@{ element ->
+                        val rule = runCatching { element.asJsonObject }.getOrNull() ?: return@ruleLoop
+                        val keyElement = rule.get("key")
+                        if (keyElement != null && !keyElement.isJsonNull) {
+                            val key = runCatching { keyElement.asInt }.getOrNull()
+                            if (key == null) structuralErrors += "$appId / $groupName：存在非整数规则 key"
+                            else ruleKeys += key
+                        }
+                    }
+                    val duplicatedRuleKeys = ruleKeys.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+                    if (duplicatedRuleKeys.isNotEmpty()) structuralErrors += "$appId / $groupName：规则 key 重复：${duplicatedRuleKeys.joinToString("、")}"
+                }
+            }
+        } catch (t: Throwable) {
+            structuralErrors += "合并后的订阅结构无法解析：${t.message ?: "未知错误"}"
+        }
+        return base.copy(passed = base.passed && structuralErrors.isEmpty(), errors = base.errors + structuralErrors)
     }
 
     private fun validateRule(rule: JsonObject, prefix: String, errors: MutableList<String>, warnings: MutableList<String>) {
