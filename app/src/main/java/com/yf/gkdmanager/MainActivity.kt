@@ -246,7 +246,10 @@ private fun SnapshotManagerScreen() {
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
             val selectorChecks = selectedNodes.associateWith { snap.selectorChecks[it.id] ?: (it.toSelector() to 0) }
-            if (!coordinateMode) {
+            val textLinkedRules = if (textAssociationMode) selectedTextNodes.map { node ->
+                TextLinkedRuleBuilder.build(snap, node) ?: run { error = "文字节点「${node.displayName}」找不到唯一可点击父节点，禁止生成该规则。"; return }
+            } else emptyList()
+            if (!coordinateMode && !textAssociationMode) {
                 val ambiguous = selectorChecks.filterValues { it.second != 1 }
                 if (ambiguous.isNotEmpty()) {
                     error = "有 ${ambiguous.size} 个所选控件无法生成唯一选择器。请展开节点详情，改选具有唯一 ID/文本/描述的节点，或尝试坐标模式；为避免误点击，当前禁止提交。"
@@ -270,6 +273,8 @@ private fun SnapshotManagerScreen() {
                     })
                     if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
                 })
+            } else if (textAssociationMode) textLinkedRules.map { linked ->
+                JsonObject().apply { addProperty("matches", linked.selector); addProperty("action", "click"); if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl) }
             } else selectedNodes.map { node ->
                 val matches = selectorChecks[node]?.first ?: snap.selectorChecks[node.id]?.first ?: node.toSelector()
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
@@ -323,7 +328,11 @@ private fun SnapshotManagerScreen() {
                 if (mode == "merge" && group == null) {
                     appendLine("合并说明：该标题存在于 dist 完整订阅，但尚未写入 custom；本次仅新增同应用、同标题的自定义补充组，主订阅整合时按应用包名和组名归并。")
                 }
-                appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
+                appendLine(when {
+                    coordinateMode -> "模式：坐标强制点击；本次新增规则：1 条"
+                    textAssociationMode -> "模式：文字关联规则；已选文字节点：${selectedTextNodes.size} 个；新增规则：${newRules.size} 条"
+                    else -> "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条"
+                })
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
                     val anchor = coordinateAnchor
@@ -334,6 +343,12 @@ private fun SnapshotManagerScreen() {
                     appendLine("选择器：${anchor.selector}（快照唯一匹配）")
                     appendLine("动作：clickCenter + position；matchRoot=true")
                     appendLine("注意：锚点由目标坐标附近的唯一节点自动选择；请在 GKD 实机验证屏幕缩放及系统栏偏移。")
+                } else if (textAssociationMode) textLinkedRules.forEachIndexed { index, linked ->
+                    appendLine("${index + 1}. 文字：${linked.textNode.text ?: linked.textNode.desc} · node ${linked.textNode.id}")
+                    appendLine("   点击父节点：${linked.clickParent.displayName} · node ${linked.clickParent.id}")
+                    appendLine("   父节点边界：${linked.clickParent.bounds ?: "无"}")
+                    appendLine("   生成选择器：${linked.selector}")
+                    appendLine("   快照内父子关联：唯一匹配；动作：click")
                 } else selectedNodes.forEachIndexed { index, node ->
                     val check = selectorChecks[node] ?: (node.toSelector() to 0)
                     appendLine("${index + 1}. ${node.displayName} · node ${node.id}")
@@ -362,6 +377,7 @@ private fun SnapshotManagerScreen() {
         error = null
         scope.launch {
             try {
+                validateSubscriptionForCommit(content)
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
                 subscriptionText = content
                 contentSha = null
