@@ -60,6 +60,7 @@ private fun SnapshotManagerScreen() {
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
+    var expandedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
@@ -670,6 +671,12 @@ private fun SnapshotManagerScreen() {
                             FilterChip(selected = coordinateMode, onClick = { coordinateMode = true; selectedNodeIds = emptySet() }, label = { Text("坐标强制点击") })
                         }
                         Text(if (coordinateMode) "在截图点选目标位置，将自动命中并高亮对应节点。坐标按屏幕宽高比例保存。" else "已选择 ${selectedNodeIds.size} 个节点（含文字节点）；文字节点会关联最近的可点击父节点。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        if (!coordinateMode) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { expandedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("展开全部控件") }
+                                TextButton(onClick = { expandedNodeIds = emptySet() }) { Text("折叠全部控件") }
+                            }
+                        }
                     }
                     items(snap.nodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
@@ -691,10 +698,15 @@ private fun SnapshotManagerScreen() {
                                         Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                         Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                     }
-                                    if (focused) Text("详情", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                                    TextButton(
+                                        onClick = {
+                                            expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) { Text(if (node.id in expandedNodeIds) "收起" else "展开") }
                                 }
                                 Text("ID：${node.viewId ?: "无"} · 文本：${node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                                if (focused) {
+                                if (node.id in expandedNodeIds) {
                                     if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
                                     if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
                                     Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
