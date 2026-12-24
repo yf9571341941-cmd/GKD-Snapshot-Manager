@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuleHealthTest {
-    private val source = """{"apps":[{"id":"demo.app","groups":[{"rules":[{"key":1,"matches":"[bounds=\\"10,20,300,400\\"]"}]}]}]}"""
+    private val source = """{"apps":[{"id":"demo.app","groups":[{"rules":[{"key":1,"matches":"[bounds=\"10,20,300,400\"]"}]}]}]}"""
 
     @Test
     fun detectsBoundsSelectorAndMarksItRepairable() {
