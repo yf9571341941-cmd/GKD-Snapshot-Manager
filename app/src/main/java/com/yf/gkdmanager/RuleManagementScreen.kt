@@ -637,9 +637,9 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         val sourceNames = items.map { it.originalName }
         val nameArray = JSONObject(nameOverridesText).optJSONArray("overrides") ?: JSONArray()
         val conflictingOverrides = (0 until nameArray.length()).mapNotNull { nameArray.optJSONObject(it) }
-            .filter { it.optString("appId") == appId && it.optString("originalName") in sourceNames.drop(1) }
+            .filter { it.optString("appId") == appId && it.optString("originalName") in sourceNames }
         if (conflictingOverrides.isNotEmpty()) {
-            error = "所选规则组中有非目标组已改名。请先恢复这些规则组的原名称，再执行合并。"
+            error = "所选规则组中存在已改名的规则组。请先恢复全部源规则组的原名称，再执行合并。"
             return
         }
         val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
