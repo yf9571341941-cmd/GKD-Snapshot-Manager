@@ -391,7 +391,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     } else pendingNameOverrides = null
                 } else pendingNameOverrides = null
                 pendingInfo = (if (permanent) "永久删除应用：" else "排除应用：") +
-                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。""
+                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
             } else {
                 val field = if (permanent) "deletedRules" else "excludedRules"
                 val a = cfg.optJSONArray(field) ?: JSONArray()
