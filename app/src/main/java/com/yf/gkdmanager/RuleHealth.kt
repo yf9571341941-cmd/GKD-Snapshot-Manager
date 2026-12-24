@@ -42,7 +42,7 @@ internal object RuleHealthChecker {
             allRules.forEachIndexed { index, rule ->
                 checked++
                 val key = rule.get("key")?.let { runCatching { it.asInt }.getOrNull() }
-                val location = "$appId · 规则 \${index + 1}" + (key?.let { " · Key $it" } ?: "")
+                                val location = "$appId · 规则 ${index + 1}" + (key?.let { " · Key $it" } ?: "")
                 if (key != null && !seenKeys.add(key)) {
                     issues += RuleHealthIssue("错误", location, "同一应用内存在重复 Key。")
                 }
@@ -90,7 +90,9 @@ internal object RuleHealthChecker {
     }
 
     fun diffSummary(before: String, after: String): String {
-        val count = boundsPattern.findAll(before).count()
-        return "将修复 $count 处 bounds 属性：替换为 left/top/right/bottom 条件。"
+        val beforeCount = boundsPattern.findAll(before).count()
+        val afterCount = boundsPattern.findAll(after).count()
+        val count = (beforeCount - afterCount).coerceAtLeast(0)
+        return "已修复 $count 处 bounds 属性：替换为 left/top/right/bottom 条件。"
     }
 }
