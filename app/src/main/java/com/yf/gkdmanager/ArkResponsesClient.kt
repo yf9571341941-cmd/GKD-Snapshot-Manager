@@ -11,7 +11,7 @@ import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 
 internal object ArkResponsesClient {
-    const val MODEL_ID = "doubao-seed-2-2-turbo-261215"
+    const val MODEL_ID = "ep-m-20261225031838-g8gsf"
     private const val ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/responses"
     private const val MAX_CONTEXT_NODES = 180
     private const val MAX_PROMPT_CHARS = 48_000
