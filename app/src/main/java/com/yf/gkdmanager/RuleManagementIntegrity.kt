@@ -91,6 +91,7 @@ internal object RuleManagementIntegrity {
             }
             filterArray(merges, "ruleMerges") { !groupMatches(it) }
             filterArray(merges, "selectorRepairs") { !groupMatches(it) }
+            val namesToRemove = mutableSetOf(groupName)
             val groupOps = merges.get("groupMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val keptGroupOps = JsonArray()
             groupOps.forEach { item ->
@@ -102,13 +103,20 @@ internal object RuleManagementIntegrity {
                     val isAffected = target == groupName || sources.any { it.isJsonPrimitive && it.asString == groupName }
                     if (isAffected) {
                         removed++
+                        target?.takeIf { it.isNotBlank() }?.let { namesToRemove.add(it) }
                         if (target == groupName) sources.filter { it.isJsonPrimitive }.forEach {
+                            namesToRemove.add(it.asString)
                             addDeletedGroup(it.asString, deletedGroups)
                         }
                     } else keptGroupOps.add(item)
                 }
             }
             merges.add("groupMerges", keptGroupOps)
+            // Overrides for every source of a removed group merge are orphaned too.
+            filterArray(names, "overrides") { item ->
+                !(item.isJsonObject && item.asJsonObject.get("appId")?.asString == appId &&
+                    item.asJsonObject.get("originalName")?.asString in namesToRemove)
+            }
             exclusions.add("deletedGroups", deletedGroups)
         } else {
             val deletedRules = exclusions.get("deletedRules")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
