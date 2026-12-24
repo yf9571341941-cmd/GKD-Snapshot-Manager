@@ -265,7 +265,8 @@ private fun SnapshotManagerScreen() {
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
         val selectedTextNodes = snap.allNodes.filter { it.id in selectedTextNodeIds }
         if (!coordinateMode && !textAssociationMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
-        if (textAssociationMode && selectedTextNodes.isEmpty()) { error = "请先选择文字节点"; return }
+        // Coordinate rules can target icon-only controls; text association is optional in this mode.
+        if (textAssociationMode && !coordinateMode && selectedTextNodes.isEmpty()) { error = "请先选择文字节点，或切换到坐标点选/普通控件模式生成无文字规则"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
         if (coordinateMode && coordinateAnchor == null) { error = "目标坐标附近没有找到可唯一匹配的无障碍节点。请调整截图点位，或切换到无障碍节点模式；为避免误触，不会自动选用远距离节点。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
