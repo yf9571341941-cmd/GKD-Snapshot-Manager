@@ -2,8 +2,8 @@ package com.yf.gkdmanager
 
 import android.util.Base64
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -723,146 +723,155 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("规则管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
-        Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        if (source != null) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("规则体检中心", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text("基于完整 dist 主订阅检查全部应用或当前应用：重复 Key、空/无效选择器、preKeys 引用和已知非法 bounds。静态检查不能替代 GKD 实机运行验证。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { tapFeedback(); runHealthCheck(false) }, enabled = !busy && appId.isNotBlank(), modifier = Modifier.weight(1f)) { Text("检查当前应用") }
-                        Button(onClick = { tapFeedback(); runHealthCheck(true) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("检查全部应用") }
-                    }
-                    healthReport?.let { report ->
-                        Text((if (healthAllApps) "全部应用" else "当前应用") + "：已检查 ${report.rulesChecked} 条 · 问题 ${report.issues.size} 项 · 可修复 ${report.repairable} 项", fontWeight = FontWeight.SemiBold)
-                        if (report.repairable > 0) {
-                            OutlinedButton(onClick = { tapFeedback(); prepareHealthRepairs() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("预览并修复 ${report.repairable} 项已知问题") }
-                        }
-                        val duplicateIssues = report.issues.filter { it.key != null && it.message.contains("重复 Key") }
-                        if (duplicateIssues.isNotEmpty()) {
-                            Text("重复 Key：${duplicateIssues.size} 组", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                            duplicateIssues.forEach { issue ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(issue.location, fontWeight = FontWeight.Medium)
-                                        Text(issue.message, style = MaterialTheme.typography.bodySmall)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("规则管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
+                        Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                
+                        if (source != null) {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("规则体检中心", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                    Text("基于完整 dist 主订阅检查全部应用或当前应用：重复 Key、空/无效选择器、preKeys 引用和已知非法 bounds。静态检查不能替代 GKD 实机运行验证。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { tapFeedback(); runHealthCheck(false) }, enabled = !busy && appId.isNotBlank(), modifier = Modifier.weight(1f)) { Text("检查当前应用") }
+                                        Button(onClick = { tapFeedback(); runHealthCheck(true) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("检查全部应用") }
                                     }
-                                    if (issue.appId == appId) {
-                                        val duplicateRules = rules.filter { it.key == issue.key.toString() }
-                                        TextButton(onClick = {
-                                            tapFeedback()
-                                            selectedRuleIds = selectedRuleIds + duplicateRules.map { "${it.group}|${it.fingerprint}" }
-                                        }, enabled = !busy && duplicateRules.isNotEmpty()) { Text("选择处理") }
-                                    } else {
-                                        TextButton(onClick = {
-                                            tapFeedback()
-                                            issue.appId?.let { target ->
-                                                appId = target
-                                                source?.let { refresh(it, configText, target, nameOverridesText) }
-                                                selectedRuleIds = emptySet()
+                                    healthReport?.let { report ->
+                                        Text((if (healthAllApps) "全部应用" else "当前应用") + "：已检查 ${report.rulesChecked} 条 · 问题 ${report.issues.size} 项 · 可修复 ${report.repairable} 项", fontWeight = FontWeight.SemiBold)
+                                        if (report.repairable > 0) {
+                                            OutlinedButton(onClick = { tapFeedback(); prepareHealthRepairs() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("预览并修复 ${report.repairable} 项已知问题") }
+                                        }
+                                        val duplicateIssues = report.issues.filter { it.key != null && it.message.contains("重复 Key") }
+                                        if (duplicateIssues.isNotEmpty()) {
+                                            Text("重复 Key：${duplicateIssues.size} 组", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                                            duplicateIssues.forEach { issue ->
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(issue.location, fontWeight = FontWeight.Medium)
+                                                        Text(issue.message, style = MaterialTheme.typography.bodySmall)
+                                                    }
+                                                    if (issue.appId == appId) {
+                                                        val duplicateRules = rules.filter { it.key == issue.key.toString() }
+                                                        TextButton(onClick = {
+                                                            tapFeedback()
+                                                            selectedRuleIds = selectedRuleIds + duplicateRules.map { "${it.group}|${it.fingerprint}" }
+                                                        }, enabled = !busy && duplicateRules.isNotEmpty()) { Text("选择处理") }
+                                                    } else {
+                                                        TextButton(onClick = {
+                                                            tapFeedback()
+                                                            issue.appId?.let { target ->
+                                                                appId = target
+                                                                source?.let { refresh(it, configText, target, nameOverridesText) }
+                                                                selectedRuleIds = emptySet()
+                                                            }
+                                                        }, enabled = !busy && !issue.appId.isNullOrBlank()) { Text("切换应用") }
+                                                    }
+                                                }
                                             }
-                                        }, enabled = !busy && !issue.appId.isNullOrBlank()) { Text("切换应用") }
+                                            Text("切换到对应应用后，可在细分规则列表中勾选要删除的规则，再使用“删除”生成预览并确认。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        report.issues.filterNot { it.key != null && it.message.contains("重复 Key") }.take(30).forEach { issue ->
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("[${issue.level}] ${issue.location}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                                    Text(issue.message, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                                if (!issue.appId.isNullOrBlank() && issue.appId != appId) {
+                                                    TextButton(onClick = {
+                                                        appId = issue.appId
+                                                        source?.let { refresh(it, configText, issue.appId, nameOverridesText) }
+                                                    }, enabled = !busy) { Text("查看") }
+                                                }
+                                            }
+                                        }
+                                        if (report.issues.size > 30) Text("另有 ${report.issues.size - 30} 项问题未展开。", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
-                            Text("切换到对应应用后，可在细分规则列表中勾选要删除的规则，再使用“删除”生成预览并确认。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        report.issues.filterNot { it.key != null && it.message.contains("重复 Key") }.take(30).forEach { issue ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("[${issue.level}] ${issue.location}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                    Text(issue.message, style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (!issue.appId.isNullOrBlank() && issue.appId != appId) {
-                                    TextButton(onClick = {
-                                        appId = issue.appId
-                                        source?.let { refresh(it, configText, issue.appId, nameOverridesText) }
-                                    }, enabled = !busy) { Text("查看") }
+                
+                        if (excludedApps.isNotEmpty() || excludedGroups.isNotEmpty() || excludedRules.isNotEmpty()) {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("已排除项目：应用 ${excludedApps.size} · 规则组 ${excludedGroups.size} · 单条规则 ${excludedRules.size}", fontWeight = FontWeight.Bold)
+                                        TextButton(onClick = { prepareRestoreAllExclusions() }, enabled = !busy) { Text("全部恢复") }
+                                    }
+                                    excludedApps.forEach { (name, id) ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(name, fontWeight = FontWeight.Medium)
+                                                Text(id, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            TextButton(onClick = { prepareRestore(id) }, enabled = !busy) { Text("恢复") }
+                                        }
+                                    }
+                                    excludedGroups.forEach { item ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("规则组：${item.groupName}", fontWeight = FontWeight.Medium)
+                                                Text(item.appId, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            TextButton(onClick = { prepareRestoreGroup(item.appId, item.groupName) }, enabled = !busy) { Text("恢复") }
+                                        }
+                                    }
+                                    excludedRules.forEach { item ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("单条规则：${item.groupName}", fontWeight = FontWeight.Medium)
+                                                Text("${item.appId} · ${item.fingerprint.take(12)}", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            TextButton(onClick = { prepareRestoreRule(item) }, enabled = !busy) { Text("恢复") }
+                                        }
+                                    }
+                                    Text("恢复只移除对应排除标记；永久删除记录不会被恢复操作清除。", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
-                        if (report.issues.size > 30) Text("另有 ${report.issues.size - 30} 项问题未展开。", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+                        if (appList.isNotEmpty()) {
+                            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                                OutlinedTextField(
+                                    value = appSearch,
+                                    onValueChange = { appSearch = it; expanded = true },
+                                    label = { Text("搜索应用（共 ${appList.size} 个）") },
+                                    placeholder = { Text("输入应用名称或包名") },
+                                    modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true
+                                )
+                                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    appList.filter { appSearch.isBlank() || it.first.contains(appSearch, true) || it.second.contains(appSearch, true) }
+                                        .take(100).forEach { (name, id) ->
+                                            DropdownMenuItem(text = { Text("$name · $id") }, onClick = {
+                                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id, nameOverridesText) }; expanded = false
+                                            })
+                                        }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
+                                Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
+                            }
+                            val mergeCount = (JSONObject(mergeOpsText).optJSONArray("ruleMerges")?.length() ?: 0) +
+                                (JSONObject(mergeOpsText).optJSONArray("groupMerges")?.length() ?: 0)
+                            if (mergeCount > 0) {
+                                Card(Modifier.fillMaxWidth()) {
+                                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text("已保存合并记录：$mergeCount 条")
+                                        TextButton(onClick = { undoMergeConfirm = true }, enabled = !busy) { Text("撤销最近一次") }
+                                    }
+                                }
+                            }
+                    
             }
         }
-
-        if (excludedApps.isNotEmpty() || excludedGroups.isNotEmpty() || excludedRules.isNotEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("已排除项目：应用 ${excludedApps.size} · 规则组 ${excludedGroups.size} · 单条规则 ${excludedRules.size}", fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { prepareRestoreAllExclusions() }, enabled = !busy) { Text("全部恢复") }
-                    }
-                    excludedApps.forEach { (name, id) ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text(name, fontWeight = FontWeight.Medium)
-                                Text(id, style = MaterialTheme.typography.labelSmall)
-                            }
-                            TextButton(onClick = { prepareRestore(id) }, enabled = !busy) { Text("恢复") }
-                        }
-                    }
-                    excludedGroups.forEach { item ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text("规则组：${item.groupName}", fontWeight = FontWeight.Medium)
-                                Text(item.appId, style = MaterialTheme.typography.labelSmall)
-                            }
-                            TextButton(onClick = { prepareRestoreGroup(item.appId, item.groupName) }, enabled = !busy) { Text("恢复") }
-                        }
-                    }
-                    excludedRules.forEach { item ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text("单条规则：${item.groupName}", fontWeight = FontWeight.Medium)
-                                Text("${item.appId} · ${item.fingerprint.take(12)}", style = MaterialTheme.typography.labelSmall)
-                            }
-                            TextButton(onClick = { prepareRestoreRule(item) }, enabled = !busy) { Text("恢复") }
-                        }
-                    }
-                    Text("恢复只移除对应排除标记；永久删除记录不会被恢复操作清除。", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-        if (appList.isNotEmpty()) {
-            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-                OutlinedTextField(
-                    value = appSearch,
-                    onValueChange = { appSearch = it; expanded = true },
-                    label = { Text("搜索应用（共 ${appList.size} 个）") },
-                    placeholder = { Text("输入应用名称或包名") },
-                    modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true
-                )
-                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    appList.filter { appSearch.isBlank() || it.first.contains(appSearch, true) || it.second.contains(appSearch, true) }
-                        .take(100).forEach { (name, id) ->
-                            DropdownMenuItem(text = { Text("$name · $id") }, onClick = {
-                                appId = id; appSearch = ""; source?.let { refresh(it, configText, id, nameOverridesText) }; expanded = false
-                            })
-                        }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(onClick = { confirmApp = true }, enabled = !busy && rules.isNotEmpty()) { Text("管理该应用（排除 / 删除）") }
-                Text("${rules.size} 条规则", modifier = Modifier.padding(top = 12.dp))
-            }
-            val mergeCount = (JSONObject(mergeOpsText).optJSONArray("ruleMerges")?.length() ?: 0) +
-                (JSONObject(mergeOpsText).optJSONArray("groupMerges")?.length() ?: 0)
-            if (mergeCount > 0) {
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("已保存合并记录：$mergeCount 条")
-                        TextButton(onClick = { undoMergeConfirm = true }, enabled = !busy) { Text("撤销最近一次") }
-                    }
-                }
-            }
-            if (groups.isNotEmpty()) {
+        if (groups.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("规则组整理", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
@@ -899,82 +908,88 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                     rule.raw.toString().contains(query, ignoreCase = true))
                         }
                 }
-                Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
-                OutlinedButton(
-                    onClick = { scanMergeCandidates() },
-                    enabled = !busy && rules.size >= 2,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("一键检测可合并规则") }
-                if (mergeScanDone) {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("检测结果：${mergeCandidates.size} 组安全候选", fontWeight = FontWeight.SemiBold)
-                            if (mergeCandidates.isEmpty()) {
-                                Text("没有发现符合当前安全条件的候选。复杂 matches、anyMatches、allMatches、excludeMatches、preKeys 不会被自动推荐。", style = MaterialTheme.typography.bodySmall)
-                            } else {
-                                mergeCandidates.forEachIndexed { index, candidate ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${index + 1}. ${candidate.groupName} · ${candidate.rules.size} 条规则", fontWeight = FontWeight.Medium)
-                                        candidate.rules.forEach { rule ->
-                                            Text("• ${rule.matches}", style = MaterialTheme.typography.bodySmall)
+
+            item {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
+                                    OutlinedButton(
+                                        onClick = { scanMergeCandidates() },
+                                        enabled = !busy && rules.size >= 2,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("一键检测可合并规则") }
+                                    if (mergeScanDone) {
+                                        Card(Modifier.fillMaxWidth()) {
+                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("检测结果：${mergeCandidates.size} 组安全候选", fontWeight = FontWeight.SemiBold)
+                                                if (mergeCandidates.isEmpty()) {
+                                                    Text("没有发现符合当前安全条件的候选。复杂 matches、anyMatches、allMatches、excludeMatches、preKeys 不会被自动推荐。", style = MaterialTheme.typography.bodySmall)
+                                                } else {
+                                                    mergeCandidates.forEachIndexed { index, candidate ->
+                                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Text("${index + 1}. ${candidate.groupName} · ${candidate.rules.size} 条规则", fontWeight = FontWeight.Medium)
+                                                            candidate.rules.forEach { rule ->
+                                                                Text("• ${rule.matches}", style = MaterialTheme.typography.bodySmall)
+                                                            }
+                                                            Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                                            TextButton(
+                                                                onClick = {
+                                                                    selectedRuleIds = selectedRuleIds + candidate.rules.map { "${it.group}|${it.fingerprint}" }
+                                                                },
+                                                                enabled = !busy
+                                                            ) { Text("选择这组规则") }
+                                                        }
+                                                        if (index < mergeCandidates.lastIndex) HorizontalDivider()
+                                                    }
+                                                }
+                                            }
                                         }
-                                        Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
-                                        TextButton(
-                                            onClick = {
-                                                selectedRuleIds = selectedRuleIds + candidate.rules.map { "${it.group}|${it.fingerprint}" }
-                                            },
-                                            enabled = !busy
-                                        ) { Text("选择这组规则") }
                                     }
-                                    if (index < mergeCandidates.lastIndex) HorizontalDivider()
-                                }
-                            }
-                        }
-                    }
+                                    OutlinedTextField(
+                                        value = groupSearch,
+                                        onValueChange = { groupSearch = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        label = { Text("搜索规则组 / 规则关键词") },
+                                        placeholder = { Text("输入规则名称、matches、Key 等关键词") },
+                                        trailingIcon = {
+                                            if (groupSearch.isNotEmpty()) TextButton(onClick = { groupSearch = "" }) { Text("清空") }
+                                        }
+                                    )
+                                    Text(
+                                        if (query.isBlank()) "共 " + groups.size + " 个规则组" else "找到 " + visibleGroups.size + " / " + groups.size + " 个规则组",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (selectedRuleIds.isNotEmpty()) {
+                                        Card(Modifier.fillMaxWidth()) {
+                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("已选择 ${selectedRuleIds.size} 条规则", fontWeight = FontWeight.SemiBold)
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    TextButton(onClick = {
+                                                        prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, false)
+                                                    }, enabled = !busy) { Text("排除") }
+                                                    TextButton(onClick = {
+                                                        prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, true)
+                                                    }, enabled = !busy) { Text("删除") }
+                                                    TextButton(onClick = { prepareSelectedRuleMerge() }, enabled = !busy) { Text("安全合并") }
+                                                    TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (selectedGroupIds.isNotEmpty()) {
+                                        Card(Modifier.fillMaxWidth()) {
+                                            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                                Text("已选择 ${selectedGroupIds.size} 个规则组")
+                                                TextButton(onClick = { prepareSelectedGroupMerge(groups.filter { it.originalName in selectedGroupIds }) }, enabled = !busy) { Text("安全合并所选组") }
+                                                TextButton(onClick = { selectedGroupIds = emptySet() }) { Text("清空") }
+                                            }
+                                        }
+                                    }
+                    
                 }
-                OutlinedTextField(
-                    value = groupSearch,
-                    onValueChange = { groupSearch = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("搜索规则组 / 规则关键词") },
-                    placeholder = { Text("输入规则名称、matches、Key 等关键词") },
-                    trailingIcon = {
-                        if (groupSearch.isNotEmpty()) TextButton(onClick = { groupSearch = "" }) { Text("清空") }
-                    }
-                )
-                Text(
-                    if (query.isBlank()) "共 " + groups.size + " 个规则组" else "找到 " + visibleGroups.size + " / " + groups.size + " 个规则组",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (selectedRuleIds.isNotEmpty()) {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("已选择 ${selectedRuleIds.size} 条规则", fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TextButton(onClick = {
-                                    prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, false)
-                                }, enabled = !busy) { Text("排除") }
-                                TextButton(onClick = {
-                                    prepareChangeMany(rules.filter { "${it.group}|${it.fingerprint}" in selectedRuleIds }, true)
-                                }, enabled = !busy) { Text("删除") }
-                                TextButton(onClick = { prepareSelectedRuleMerge() }, enabled = !busy) { Text("安全合并") }
-                                TextButton(onClick = { selectedRuleIds = emptySet() }) { Text("清空") }
-                            }
-                        }
-                    }
-                }
-                if (selectedGroupIds.isNotEmpty()) {
-                    Card(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text("已选择 ${selectedGroupIds.size} 个规则组")
-                            TextButton(onClick = { prepareSelectedGroupMerge(groups.filter { it.originalName in selectedGroupIds }) }, enabled = !busy) { Text("安全合并所选组") }
-                            TextButton(onClick = { selectedGroupIds = emptySet() }) { Text("清空") }
-                        }
-                    }
-                }
-                visibleGroups.forEach { group ->
+            }
+                items(visibleGroups, key = { it.originalName }) { group ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1072,22 +1087,26 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                         }
                     }
                 }
-            }
-        }
-        buildProgress?.let { p ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(p.phase, fontWeight = FontWeight.Bold); Text(p.detail, style = MaterialTheme.typography.bodySmall)
-                    p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
-                    if (p.finished && p.success == true) Text("完整主订阅已重新生成，现在可以到 GKD 中更新订阅。", color = MaterialTheme.colorScheme.primary)
-                    p.runUrl?.let { TextButton(onClick = { uriHandler.openUri(it) }) { Text("查看 GitHub 构建详情") } }
-                }
-            }
-        }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-        if (source != null && rules.isEmpty()) Text("该应用没有可管理的规则，或规则已被排除。")
 
+            }
+        item {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        buildProgress?.let { p ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(p.phase, fontWeight = FontWeight.Bold); Text(p.detail, style = MaterialTheme.typography.bodySmall)
+                                    p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
+                                    if (p.finished && p.success == true) Text("完整主订阅已重新生成，现在可以到 GKD 中更新订阅。", color = MaterialTheme.colorScheme.primary)
+                                    p.runUrl?.let { TextButton(onClick = { uriHandler.openUri(it) }) { Text("查看 GitHub 构建详情") } }
+                                }
+                            }
+                        }
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                        if (source != null && rules.isEmpty()) Text("该应用没有可管理的规则，或规则已被排除。")
+                
+            }
+        }
     }
 }
 
