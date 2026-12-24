@@ -84,6 +84,8 @@ private fun SnapshotManagerScreen() {
     var showClearSnapshotConfirm by remember { mutableStateOf(false) }
     var showClearStagingConfirm by remember { mutableStateOf(false) }
     var stagedCandidate by remember { mutableStateOf<List<StagedRule>?>(null) }
+    var certificationReport by remember { mutableStateOf<GkdCertificationReport?>(null) }
+    var certificationBusy by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -261,6 +263,7 @@ private fun SnapshotManagerScreen() {
                 )
             }
             stagedCandidate = staged
+            certificationReport = null
             preview = buildString {
                 appendLine("暂存预览（尚未写入 GitHub）")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
@@ -294,8 +297,21 @@ private fun SnapshotManagerScreen() {
             status = "已生成 ${staged.size} 条规则的暂存预览，请确认后加入暂存区。"
         } catch (t: Throwable) { error = t.message ?: "生成预览失败" }
     }
+    fun runCandidateCertification() {
+        val candidate = stagedCandidate ?: run { error = "当前没有可认证的规则"; return }
+        certificationBusy = true
+        certificationReport = null
+        scope.launch {
+            val report = withContext(Dispatchers.IO) { GkdRuleCertification.certify(candidate) }
+            certificationReport = report
+            certificationBusy = false
+            status = if (report.passed) "联网认证通过：${report.checkedRules} 条规则，可以加入暂存区。" else "联网认证未通过：请查看认证报告，修正后重新认证。"
+        }
+    }
+
     fun addCandidateToStaging() {
         val candidate = stagedCandidate ?: run { error = "当前没有可暂存的规则"; return }
+        if (certificationReport?.passed != true) { error = "请先完成联网认证；认证未通过的规则不能加入暂存区。"; return }
         val existingFingerprints = stagedRules.map { "${it.appId}|${it.groupName}|${it.rule.get("matches")?.toString()}|${it.rule.get("action")?.toString()}" }.toSet()
         val additions = candidate.filter { item ->
             "${item.appId}|${item.groupName}|${item.rule.get("matches")?.toString()}|${item.rule.get("action")?.toString()}" !in existingFingerprints
@@ -308,6 +324,7 @@ private fun SnapshotManagerScreen() {
         StagingStore.save(context, stagedRules)
         selectedStagedIds = emptySet()
         stagedCandidate = null
+        certificationReport = null
         preview = null
         pendingText = null
         status = "已加入暂存区：新增 ${additions.size} 条，当前共 ${stagedRules.size} 条规则。"
@@ -328,6 +345,10 @@ private fun SnapshotManagerScreen() {
         error = null
         scope.launch {
             try {
+                val uploadCertification = withContext(Dispatchers.IO) { GkdRuleCertification.certify(stagedRules) }
+                if (!uploadCertification.passed) {
+                    throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\\n" + uploadCertification.displayText())
+                }
                 val mergedContent = withContext(Dispatchers.Default) {
                     val root = JsonParser.parseString(source).asJsonObject
                     val apps = root.getAsJsonArray("apps") ?: JsonArray().also { root.add("apps", it) }
@@ -666,7 +687,25 @@ private fun SnapshotManagerScreen() {
                                 Text("5. 检查并确认", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                 Text(text, style = MaterialTheme.typography.bodySmall)
                                 if (stagedCandidate != null) {
-                                    Button(onClick = { addCandidateToStaging() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { runCandidateCertification() },
+                                        enabled = !busy && !certificationBusy,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(if (certificationBusy) "正在联网认证…" else "联网认证规则")
+                                    }
+                                    certificationReport?.let { report ->
+                                        Text(
+                                            report.displayText(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (report.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { addCandidateToStaging() },
+                                        enabled = !busy && !certificationBusy && certificationReport?.passed == true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Text("加入暂存区（${stagedCandidate?.size ?: 0} 条）")
                                     }
                                 }
