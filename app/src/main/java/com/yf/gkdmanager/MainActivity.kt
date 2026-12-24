@@ -192,11 +192,25 @@ private fun SnapshotManagerScreen() {
         }
     }
 
-    fun buildPreview() {
+    fun buildPreview(aiAncestorOverrides: Map<Int, Int> = emptyMap(), aiAttempted: Boolean = false) {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
         val nodeById = snap.allNodes.associateBy { it.id }
+        fun isAncestor(candidate: SnapshotNode, node: SnapshotNode): Boolean {
+            var parent = node.parentId?.let { nodeById[it] }
+            val visited = mutableSetOf<Int>()
+            while (parent != null && visited.add(parent.id)) {
+                if (parent.id == candidate.id) return true
+                parent = parent.parentId?.let { nodeById[it] }
+            }
+            return false
+        }
         fun clickableParentOf(node: SnapshotNode): SnapshotNode? {
+            val recommendedId = aiAncestorOverrides[node.id]
+            if (recommendedId != null) {
+                val candidate = nodeById[recommendedId]
+                return candidate?.takeIf { it.clickable && isAncestor(it, node) }
+            }
             var parent = node.parentId?.let { nodeById[it] }
             while (parent != null) {
                 if (parent.clickable) return parent
@@ -225,7 +239,11 @@ private fun SnapshotManagerScreen() {
             }?.asJsonObject else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
-            val selectorChecks = selectedNodes.associateWith { snap.selectorChecks[it.id] ?: it.bestSelector(snap.allNodes) }
+            val selectorChecks = selectedNodes.associateWith { node ->
+                val parent = if (node.clickable) null else clickableParentOf(node)
+                if (parent == null) snap.selectorChecks[node.id] ?: node.bestSelector(snap.allNodes)
+                else node.bestSelectorWithClickableAncestor(parent, snap.allNodes)
+            }
             if (!coordinateMode) {
                 val invalid = selectedNodes.filter { node ->
                     if (node.clickable) selectorChecks[node]?.second != 1
@@ -235,27 +253,75 @@ private fun SnapshotManagerScreen() {
                     }
                 }
                 if (invalid.isNotEmpty()) {
-                    val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
-                    if (arkEnabled && savedKey.isNotBlank()) {
-                        arkBusy = true
-                        arkAnalysis = "本地无法唯一定位，正在调用火山方舟分析节点层级…"
-                        scope.launch {
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    ArkResponsesClient.analyzeAmbiguity(savedKey, snap.packageName, snap.allNodes, invalid.map { it.id }.toSet())
-                                }
-                                arkAnalysis = result.text
-                                showArkAnalysisDialog = true
-                                ArkApiKeyVault.save(context, savedKey)
-                                arkStatus = "本地解析未能唯一定位，方舟结构分析已完成；仍需本地唯一性校验通过才能生成规则。"
-                            } catch (t: Throwable) {
-                                arkAnalysis = t.message ?: "方舟分析失败；请继续使用本地解析或调整节点。"
-                                showArkAnalysisDialog = true
-                                arkStatus = arkAnalysis.orEmpty()
-                            } finally { arkBusy = false }
+                    if (!aiAttempted) {
+                        val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
+                        if (arkEnabled && savedKey.isNotBlank()) {
+                            val requestedIds = invalid.map { it.id }.toSet()
+                            val selectedAtRequest = selectedNodeIds.toSet()
+                            arkBusy = true
+                            error = null
+                            arkAnalysis = "本地定位存在歧义，正在请求火山方舟推荐真实可点击祖先…"
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        ArkResponsesClient.analyzeAmbiguity(savedKey, snap.packageName, snap.allNodes, requestedIds)
+                                    }
+                                    val raw = result.text.substringAfter("JSON", result.text).trim()
+                                    val jsonText = raw.substring(raw.indexOf('{').coerceAtLeast(0))
+                                    val root = JsonParser.parseString(jsonText).asJsonObject
+                                    val analysis = root.get("analysis")?.asString ?: "AI 未提供文字分析。"
+                                    val recommendations = root.getAsJsonArray("recommendations") ?: JsonArray()
+                                    val overrides = mutableMapOf<Int, Int>()
+                                    recommendations.forEach { element ->
+                                        runCatching {
+                                            val item = element.asJsonObject
+                                            val targetId = item.get("targetNodeId").asInt
+                                            val ancestorId = item.get("clickableAncestorId").asInt
+                                            val target = snap.allNodes.firstOrNull { it.id == targetId }
+                                            val ancestor = snap.allNodes.firstOrNull { it.id == ancestorId }
+                                            if (targetId in requestedIds && target != null && ancestor != null &&
+                                                ancestor.clickable && isAncestor(ancestor, target) && targetId !in overrides) {
+                                                overrides[targetId] = ancestorId
+                                            }
+                                        }
+                                    }
+                                    ArkApiKeyVault.save(context, savedKey)
+                                    if (snapshot !== snap || selectedNodeIds != selectedAtRequest) {
+                                        arkAnalysis = "$analysis\n\n快照或所选节点已变化，未应用本次建议。"
+                                        showArkAnalysisDialog = true
+                                        return@launch
+                                    }
+                                    if (overrides.isEmpty()) {
+                                        arkAnalysis = "$analysis\n\n没有可通过本地验证的可点击祖先建议，未生成规则。"
+                                        showArkAnalysisDialog = true
+                                        arkStatus = "AI 未给出可验证的祖先建议。"
+                                        return@launch
+                                    }
+                                    arkAnalysis = "$analysis\n\n正在逐条执行本地唯一性复核（${overrides.size} 条候选）…"
+                                    buildPreview(overrides, true)
+                                    val rejected = requestedIds - overrides.keys
+                                    val verifiedText = if (rejected.isEmpty()) {
+                                        "本地复核已完成；只有唯一匹配的候选才会进入预览。"
+                                    } else {
+                                        "未获得有效建议的目标节点：${rejected.joinToString()}。"
+                                    }
+                                    arkAnalysis = "$analysis\n\n$verifiedText"
+                                    showArkAnalysisDialog = true
+                                    arkStatus = verifiedText
+                                } catch (t: Throwable) {
+                                    arkAnalysis = "AI 推荐解析失败，未使用任何 AI 建议生成规则：${t.message ?: "未知错误"}"
+                                    showArkAnalysisDialog = true
+                                    arkStatus = arkAnalysis.orEmpty()
+                                } finally { arkBusy = false }
+                            }
+                        } else {
+                            error = "有 ${invalid.size} 个所选节点无法唯一定位；请配置并启用火山方舟，或调整节点。"
                         }
+                    } else {
+                        error = "AI 推荐的祖先经过本地复核后仍存在非唯一匹配（${invalid.size} 个）。为避免误点，已阻止生成。"
+                        arkAnalysis = "${arkAnalysis.orEmpty()}\n\n本地唯一性复核未通过：${invalid.map { it.id }.joinToString()}。"
+                        showArkAnalysisDialog = true
                     }
-                    error = "有 ${invalid.size} 个所选节点无法唯一定位。已显示实际组合选择器匹配数；AI 仅提供结构分析，不能替代唯一性校验。请查看 AI 分析结果或调整节点。"
                     return
                 }
             }
