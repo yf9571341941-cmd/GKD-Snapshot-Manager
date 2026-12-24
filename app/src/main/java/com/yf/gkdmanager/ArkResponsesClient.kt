@@ -7,11 +7,14 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 
 internal object ArkResponsesClient {
     const val MODEL_ID = "doubao-seed-2-2-turbo-261215"
     private const val ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/responses"
+    private const val MAX_CONTEXT_NODES = 180
+    private const val MAX_PROMPT_CHARS = 48_000
     @Volatile private var quotaBlocked = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -22,45 +25,103 @@ internal object ArkResponsesClient {
 
     data class Result(val text: String, val quotaExhausted: Boolean = false)
 
-    fun testConnection(apiKey: String): Result = request(apiKey,
-        "请仅回复：连接成功。")
+    fun testConnection(apiKey: String): Result = request(apiKey, "请仅回复：连接成功。")
 
-    /** Sends only a small structural diagnostic; no screenshot, API key, or subscription token is included. */
+    /** Focused layered context; no screenshot, API key, or subscription token is sent. */
     fun analyzeAmbiguity(apiKey: String, packageName: String, nodes: List<SnapshotNode>, targetIds: Set<Int>): Result {
-        val selected = nodes.filter { it.id in targetIds }
         val nodeById = nodes.associateBy { it.id }
-        val payload = JsonArray()
-        selected.forEach { node ->
-            val chain = mutableListOf<JsonObject>()
-            var current: SnapshotNode? = node
-            var depth = 0
-            while (current != null && depth < 6) {
-                chain += JsonObject().apply {
-                    addProperty("id", current.id)
-                    addProperty("class", current.className)
-                    addProperty("viewId", current.viewId)
-                    addProperty("text", current.text)
-                    addProperty("description", current.desc)
-                    addProperty("clickable", current.clickable)
-                    addProperty("visible", current.visible)
-                    addProperty("bounds", current.bounds?.toString())
-                }
-                current = current.parentId?.let { nodeById[it] }
+        val selected = targetIds.mapNotNull(nodeById::get)
+        require(selected.isNotEmpty()) { "没有找到有效的已选节点，请重新选择。" }
+        val childrenByParent = nodes.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val included = LinkedHashMap<Int, String>()
+
+        fun add(node: SnapshotNode?, role: String) {
+            if (node == null || node.id in included) return
+            if (included.size >= MAX_CONTEXT_NODES && node.id !in targetIds) return
+            included[node.id] = role
+        }
+
+        selected.forEach { add(it, "selected_target") }
+        selected.forEach { target ->
+            var parent = target.parentId?.let(nodeById::get)
+            var depth = 1
+            while (parent != null && depth <= 8) {
+                add(parent, "ancestor_depth_$depth")
+                parent = parent.parentId?.let(nodeById::get)
                 depth++
             }
-            payload.add(JsonObject().apply {
-                addProperty("selectedNodeId", node.id)
-                add("ancestorChain", JsonArray().also { a -> chain.forEach { a.add(it) } })
+        }
+        selected.forEach { target ->
+            childrenByParent[target.id].orEmpty().forEach { add(it, "direct_child_of_target") }
+            childrenByParent[target.parentId].orEmpty()
+                .filter { it.id != target.id }
+                .forEach { add(it, "sibling_of_target") }
+        }
+        selected.forEach { target ->
+            var ancestor = target.parentId?.let(nodeById::get)
+            var depth = 0
+            while (ancestor != null && depth < 3) {
+                childrenByParent[ancestor.id].orEmpty().forEach { child ->
+                    add(child, "nearby_container_child")
+                    childrenByParent[child.id].orEmpty().forEach { grandchild ->
+                        add(grandchild, "nearby_container_grandchild")
+                    }
+                }
+                ancestor = ancestor.parentId?.let(nodeById::get)
+                depth++
+            }
+        }
+
+        val payloadNodes = JsonArray()
+        included.forEach { (id, role) ->
+            val node = nodeById[id] ?: return@forEach
+            payloadNodes.add(JsonObject().apply {
+                addProperty("id", node.id)
+                addProperty("contextRole", role)
+                addProperty("parentId", node.parentId)
+                addProperty("class", node.className)
+                addProperty("viewId", node.viewId)
+                addProperty("text", node.text)
+                addProperty("description", node.desc)
+                addProperty("clickable", node.clickable)
+                addProperty("longClickable", node.longClickable)
+                addProperty("enabled", node.enabled)
+                addProperty("visible", node.visible)
+                addProperty("bounds", node.bounds?.toString())
+                addProperty("childCount", node.childCount)
+                add("childIds", JsonArray().also { children ->
+                    childrenByParent[node.id].orEmpty().forEach { children.add(it.id) }
+                })
             })
         }
-        val prompt = """
-            你是 Android 无障碍快照结构分析助手。请分析这些已选节点的父子层级是否足以区分目标。
+        val payload = JsonObject().apply {
+            add("targetNodeIds", JsonArray().also { ids -> selected.forEach { ids.add(it.id) } })
+            addProperty("contextNodeCount", included.size)
+            add("nodes", payloadNodes)
+        }
+        val prefix = """
+            你是 Android 无障碍快照结构分析助手。请根据给出的分层节点上下文，分析已选目标的节点关系与可区分性。
             应用包名：$packageName
-            节点数据：$payload
-            只输出简体中文结论。必须区分“快照数据能证明的事实”和“无法确定的内容”。
-            不要编造属性、节点、GKD 选择器或点击行为；不要建议绕过唯一性校验。
-            对每个 selectedNodeId 说明最近可点击祖先、当前歧义可能来自哪里，以及还缺少什么信息。
+            层级说明：selected_target 是用户选中的目标；ancestor_depth_N 是祖先链；sibling_of_target 是同父节点的兄弟；direct_child_of_target 是目标的直接子节点；nearby_container_child/grandchild 是相邻容器结构。
         """.trimIndent()
+        var prompt = "$prefix\n节点数据：$payload\n" +
+            "逐个分析 targetNodeIds 中的目标，并指出证据节点 ID。区分快照可证明的事实、合理推测和无法确定的内容；说明最近可点击祖先、同级/子级是否存在可区分属性、歧义来源及缺失信息。" +
+            "不得编造属性、节点、GKD 选择器或点击行为，不得建议绕过本地唯一性校验；上下文不足时明确说明。只输出简体中文。"
+
+        if (prompt.length > MAX_PROMPT_CHARS) {
+            val compactNodes = JsonArray()
+            payloadNodes.forEach { element ->
+                val item = element.asJsonObject
+                val role = item.get("contextRole")?.asString.orEmpty()
+                if (role == "selected_target" || role.startsWith("ancestor_depth_")) compactNodes.add(item)
+            }
+            val compact = JsonObject().apply {
+                add("targetNodeIds", payload.getAsJsonArray("targetNodeIds"))
+                addProperty("contextNodeCount", compactNodes.size())
+                add("nodes", compactNodes)
+            }
+            prompt = "$prefix\n节点数据：$compact\n上下文已按相关性缩减；只依据保留节点判断，不足时明确说明。"
+        }
         return request(apiKey, prompt)
     }
 
@@ -97,7 +158,7 @@ internal object ArkResponsesClient {
                 val message = when {
                     quota -> "火山方舟额度或调用频率受限，已停止本次云端请求；请检查方舟额度。"
                     response.code == 401 || response.code == 403 -> "火山方舟认证失败，请检查 App 中保存的 API Key。"
-                    else -> "火山方舟请求失败（HTTP ${response.code}），已回退本地解析。"
+                    else -> "火山方舟请求失败（HTTP \${response.code}），已回退本地解析。"
                 }
                 if (quota) quotaBlocked = true
                 throw ArkRequestException(message, quota)
