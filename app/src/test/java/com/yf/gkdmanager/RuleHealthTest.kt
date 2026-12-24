@@ -51,9 +51,8 @@ class RuleHealthTest {
         val report = RuleHealthChecker.inspect(source)
         val issue = report.issues.first { it.repairable }
         assertEquals("demo.app", issue.appId)
-        assertEquals("59115e4bd921d0f03ae5c1b91522407ae349929efc9a29bc9f53a888445822e0".take(0), "")
         assertTrue(!issue.fingerprint.isNullOrBlank())
         assertTrue(!issue.repairedFingerprint.isNullOrBlank())
-        assertNotEquals(issue.fingerprint, issue.repairedFingerprint)
+        assertTrue(issue.fingerprint != issue.repairedFingerprint)
     }
 }
