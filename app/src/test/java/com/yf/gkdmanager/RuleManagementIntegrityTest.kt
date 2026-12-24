@@ -63,6 +63,13 @@ class RuleManagementIntegrityTest {
     }
 
     @Test
+    fun cleanupFingerprintMatchesRuntimeFingerprintForSelectorsWithOperators() {
+        val rule = """{"key":7,"matches":"@[clickable=true] > [text=确定]","snapshotUrls":"https://i.gkd.li/i/1"}"""
+        val element = com.google.gson.JsonParser.parseString(rule)
+        assertEquals(rmFingerprint(element), fingerprintForTest(rule))
+    }
+
+    @Test
     fun nonTargetApplicationRecordsRemainUntouched() {
         val names = """{"overrides":[{"appId":"other.app","originalName":"G","newName":"Renamed"}]}"""
         val result = RuleManagementIntegrity.cleanup(emptyExclusions, names, emptyMerges, "demo.app")
