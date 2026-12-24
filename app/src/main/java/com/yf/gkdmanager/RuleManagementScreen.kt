@@ -51,7 +51,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var configSha by remember { mutableStateOf<String?>(null) }
     var nameOverridesText by remember { mutableStateOf("{\"overrides\":[]}") }
     var nameOverridesSha by remember { mutableStateOf<String?>(null) }
-    var mergeOpsText by remember { mutableStateOf("{\"ruleMerges\":[],\"groupMerges\":[]}") }
+    var mergeOpsText by remember { mutableStateOf("{\"ruleMerges\":[],\"groupMerges\":[],\"selectorRepairs\":[]}") }
     var mergeOpsSha by remember { mutableStateOf<String?>(null) }
     var selectedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupMergeTarget by remember { mutableStateOf("") }
@@ -1149,7 +1149,7 @@ private object RMApi {
             .header("Authorization", "Bearer $token").get().build()
         rmHttp.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (res.code == 404) return "{\"ruleMerges\":[],\"groupMerges\":[]}" to null
+            if (res.code == 404) return "{\"ruleMerges\":[],\"groupMerges\":[],\"selectorRepairs\":[]}" to null
             if (!res.isSuccessful) error("合并配置读取失败 HTTP ${res.code}: ${msg(body)}")
             val json = JSONObject(body)
             val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
