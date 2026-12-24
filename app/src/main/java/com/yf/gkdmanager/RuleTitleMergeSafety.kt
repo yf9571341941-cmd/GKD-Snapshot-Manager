@@ -88,22 +88,28 @@ internal object RuleTitleMergeSafety {
         else if (!rulesElement!!.isJsonArray) return blocked("目标标题组的 rules 不是数组。")
         val existing = if (rulesElement?.isJsonArray == true) rulesElement.asJsonArray else JsonArray()
 
-        val keys = mutableListOf<Int>()
-        var missingKey = false
-        allGroups.forEach { appGroup ->
-            val appRules = appGroup.get("rules")
-            if (appRules != null && !appRules.isJsonNull && !appRules.isJsonArray) {
-                return blocked("同一应用存在结构异常的 rules 字段。")
-            }
-            appRules?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
-                if (!element.isJsonObject) return blocked("同一应用存在非对象规则。")
-                val keyElement = element.asJsonObject.get("key")
-                if (keyElement == null || keyElement.isJsonNull) missingKey = true
-                else keys += integer(keyElement) ?: return blocked("同一应用存在非整数规则 key。")
+        // 只对目标组及本次新增规则执行硬性结构检查。
+        // 其他标题组的历史异常不应无差别阻断当前合并。
+        if (existing.any { !it.isJsonObject }) return blocked("目标标题组包含非对象规则。")
+        val targetKeys = mutableListOf<Int>()
+        existing.forEach { element ->
+            val keyElement = element.asJsonObject.get("key")
+            if (keyElement != null && !keyElement.isJsonNull) {
+                targetKeys += integer(keyElement) ?: return blocked("目标标题组存在非整数 rule key。")
+            } else {
+                uncertainty += "目标组存在缺少 rule key 的旧规则，建议人工确认。"
             }
         }
-        if (keys.size != keys.distinct().size) return blocked("同一应用已有重复 rule key，禁止继续合并。")
-        if (existing.any { !it.isJsonObject }) return blocked("目标标题组包含非对象规则。")
+        if (targetKeys.size != targetKeys.distinct().size) {
+            return blocked("目标标题组内部存在重复 rule key，不能安全追加。")
+        }
+        val incomingKeys = incomingRules.mapNotNull { rule ->
+            val key = rule.get("key")
+            if (key == null || key.isJsonNull) null
+            else integer(key) ?: return blocked("待添加规则包含非整数 rule key。")
+        }
+        if (incomingKeys.size != incomingKeys.distinct().size) return blocked("本次待添加规则存在重复 rule key。")
+        if (incomingKeys.any { it in targetKeys }) return blocked("待添加规则的 rule key 与目标组现有规则冲突。")
 
         val activity = group.get("activityIds")
         if (activity != null && !activity.isJsonNull) {
@@ -145,7 +151,6 @@ internal object RuleTitleMergeSafety {
         }
 
         if (existing.size() == 0) uncertainty += "目标标题组目前没有规则，需要确认是否为有效的可合并组。"
-        if (missingKey) uncertainty += "同一应用存在缺少 rule key 的旧规则，需要确认追加规则不会破坏兼容性。"
         return if (uncertainty.isNotEmpty()) {
             RuleTitleMergeAssessment(RuleTitleMergeVerdict.NEEDS_AI, uncertainty.distinct())
         } else {
