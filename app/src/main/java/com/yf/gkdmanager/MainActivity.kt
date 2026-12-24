@@ -34,6 +34,47 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+
+private data class CoordinateAnchor(
+    val node: SnapshotNode,
+    val selector: String,
+    val matchCount: Int,
+    val containsPoint: Boolean,
+    val distancePx: Float
+)
+
+/**
+ * Pick a stable GKD trigger node from the imported snapshot based on the chosen screenshot point.
+ * Only unique selectors are accepted. Nodes containing the point outrank nearby nodes; among
+ * them, clickable/enabled nodes with smaller bounds and semantic selectors are preferred.
+ */
+private fun findCoordinateAnchor(snapshot: SnapshotResult, point: CoordinatePoint): CoordinateAnchor? {
+    val bitmap = snapshot.screenshot ?: return null
+    val targetX = point.x * bitmap.width
+    val targetY = point.y * bitmap.height
+    val diagonal = kotlin.math.hypot(bitmap.width.toDouble(), bitmap.height.toDouble()).toFloat()
+    val candidates = snapshot.allNodes.mapNotNull { node ->
+        val bounds = node.bounds ?: return@mapNotNull null
+        if (!node.visible || !node.enabled || bounds.area <= 0L) return@mapNotNull null
+        val (selector, count) = node.bestSelector(snapshot.allNodes)
+        if (count != 1) return@mapNotNull null
+        val cx = (bounds.left + bounds.right) / 2f
+        val cy = (bounds.top + bounds.bottom) / 2f
+        val distance = kotlin.math.hypot((cx - targetX).toDouble(), (cy - targetY).toDouble()).toFloat()
+        val contains = bounds.contains(targetX, targetY)
+        CoordinateAnchor(node, selector, count, contains, distance)
+    }
+    val containing = candidates.filter { it.containsPoint }
+    val pool = if (containing.isNotEmpty()) containing else candidates.filter { it.distancePx <= diagonal * 0.12f }
+    return pool.sortedWith(
+        compareByDescending<CoordinateAnchor> { it.containsPoint }
+            .thenByDescending { it.node.clickable }
+            .thenByDescending { it.selector.contains("[id=") || it.selector.contains("[text=") || it.selector.contains("[desc=") }
+            .thenBy { it.node.bounds?.area ?: Long.MAX_VALUE }
+            .thenBy { it.distancePx }
+    ).firstOrNull()
+}
+
 private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
 private const val TARGET_PATH = "custom/gkd.json5"
 private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
@@ -60,6 +101,9 @@ private fun SnapshotManagerScreen() {
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
+    val coordinateAnchor = remember(snapshot, coordinatePoint, coordinateMode) {
+        if (coordinateMode && snapshot != null && coordinatePoint != null) findCoordinateAnchor(snapshot!!, coordinatePoint!!) else null
+    }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
     var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
     var mode by remember { mutableStateOf("new") }
@@ -179,7 +223,7 @@ private fun SnapshotManagerScreen() {
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
         if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
-        if (coordinateMode && snap.allNodes.isEmpty()) { error = "该快照没有任何可匹配的无障碍节点。GKD 坐标动作仍需要一个规则匹配节点作为触发条件，当前无法生成可靠的自动触发规则。"; return }
+        if (coordinateMode && coordinateAnchor == null) { error = "目标坐标附近没有找到可唯一匹配的无障碍节点。请调整截图点位，或切换到无障碍节点模式；为避免误触，不会自动选用远距离节点。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
         if (title.isBlank()) { error = "规则标题不能为空"; return }
@@ -207,13 +251,9 @@ private fun SnapshotManagerScreen() {
             }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
-                val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
-                    ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
-                val anchorCheck = anchor.bestSelector(snap.allNodes)
-                if (anchorCheck.second != 1) {
-                    error = "坐标规则的触发锚点也无法唯一匹配（${anchorCheck.second} 个）。请选择具有唯一属性的节点后再使用坐标模式。"
-                    return
-                }
+                val anchor = coordinateAnchor
+                    ?: throw IllegalArgumentException("目标坐标附近没有可唯一匹配的触发锚点节点")
+                val anchorCheck = anchor.selector to anchor.matchCount
                 val px = (point.x * 10000f).toInt() / 10000f
                 val py = (point.y * 10000f).toInt() / 10000f
                 listOf(JsonObject().apply {
@@ -282,13 +322,14 @@ private fun SnapshotManagerScreen() {
                 appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
-                    val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
-                    ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
-                    val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
+                    val anchor = coordinateAnchor
+                        ?: throw IllegalArgumentException("目标坐标附近没有可唯一匹配的触发锚点节点")
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
-                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${previewAnchorCheck.first}（快照唯一匹配）")
+                    appendLine("自动触发锚点：${anchor.node.displayName} · ${anchor.node.className} · node ${anchor.node.id}")
+                    appendLine("锚点位置：${anchor.node.bounds}；目标点是否位于节点内：${if (anchor.containsPoint) "是" else "否（附近最近节点）"}；中心距离：${anchor.distancePx.toInt()} px")
+                    appendLine("选择器：${anchor.selector}（快照唯一匹配）")
                     appendLine("动作：clickCenter + position；matchRoot=true")
-                    appendLine("注意：坐标点击仍依赖锚点节点触发；若应用完全不暴露任何可匹配节点，此规则无法自动触发。请在实机验证屏幕缩放及系统栏偏移。")
+                    appendLine("注意：锚点由目标坐标附近的唯一节点自动选择；请在 GKD 实机验证屏幕缩放及系统栏偏移。")
                 } else selectedNodes.forEachIndexed { index, node ->
                     val check = selectorChecks[node] ?: (node.toSelector() to 0)
                     appendLine("${index + 1}. ${node.displayName} · node ${node.id}")
@@ -384,6 +425,7 @@ private fun SnapshotManagerScreen() {
                             coordinateMode = coordinateMode,
                             coordinatePoint = coordinatePoint,
                             onCoordinateChange = { coordinatePoint = it },
+                            coordinateAnchorNodeId = coordinateAnchor?.node?.id,
                             selectorChecks = snap.selectorChecks
                         )
                     }
@@ -400,7 +442,7 @@ private fun SnapshotManagerScreen() {
                             Spacer(Modifier.width(8.dp))
                             FilterChip(selected = coordinateMode, onClick = { coordinateMode = true; selectedNodeIds = emptySet() }, label = { Text("坐标强制点击") })
                         }
-                        Text(if (coordinateMode) "在上方截图点选目标位置。坐标按屏幕宽高比例保存；需至少有一个可匹配节点作为触发锚点。" else "已选择 ${selectedNodeIds.size} 个控件，可同时添加多条规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text(if (coordinateMode) "点选目标位置后，自动识别附近唯一节点作为触发锚点；无需手动勾选节点。" else "已选择 ${selectedNodeIds.size} 个控件，可同时添加多条规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     items(snap.nodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
@@ -533,7 +575,7 @@ private fun SnapshotManagerScreen() {
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && snapshot?.allNodes?.isNotEmpty() == true else selectedNodeIds.isNotEmpty()) &&
+                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && coordinateAnchor != null else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || groupNames.isNotEmpty()),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }

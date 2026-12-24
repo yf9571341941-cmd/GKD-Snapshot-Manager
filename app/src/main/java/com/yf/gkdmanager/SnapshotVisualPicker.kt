@@ -37,6 +37,7 @@ internal fun SnapshotVisualPicker(
     coordinateMode: Boolean = false,
     coordinatePoint: CoordinatePoint? = null,
     onCoordinateChange: (CoordinatePoint) -> Unit = {},
+    coordinateAnchorNodeId: Int? = null,
     selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks
 ) {
     val bitmap = snapshot.screenshot
@@ -119,6 +120,16 @@ internal fun SnapshotVisualPicker(
                             }
                         }
                     } else {
+                        coordinateAnchorNodeId?.let { anchorId ->
+                            snapshot.allNodes.firstOrNull { it.id == anchorId }?.bounds?.let { b ->
+                                val left = b.left.toFloat() / bitmap.width * size.width
+                                val top = b.top.toFloat() / bitmap.height * size.height
+                                val right = b.right.toFloat() / bitmap.width * size.width
+                                val bottom = b.bottom.toFloat() / bitmap.height * size.height
+                                drawRect(Color(0x44FF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)))
+                                drawRect(Color(0xFFFF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)), style = Stroke(4f))
+                            }
+                        }
                         coordinatePoint?.let { point ->
                             val x = point.x * size.width
                             val y = point.y * size.height
@@ -132,7 +143,7 @@ internal fun SnapshotVisualPicker(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("截图 ${bitmap.width} × ${bitmap.height}", style = MaterialTheme.typography.labelSmall)
                 Text("·", color = MaterialTheme.colorScheme.outline)
-                Text(if (coordinateMode) "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+                Text(if (coordinateMode) if (coordinateAnchorNodeId != null) "自动锚点：N$coordinateAnchorNodeId" else "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
             if (coordinateMode && coordinatePoint != null) {
                 Text(
