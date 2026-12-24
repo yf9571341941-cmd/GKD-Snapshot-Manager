@@ -121,7 +121,7 @@ internal fun SnapshotVisualPicker(
                         }
                     } else {
                         coordinateAnchorNodeId?.let { anchorId ->
-                            drawableNodes.firstOrNull { it.id == anchorId }?.bounds?.let { b ->
+                            snapshot.allNodes.firstOrNull { it.id == anchorId }?.bounds?.let { b ->
                                 val left = b.left.toFloat() / bitmap.width * size.width
                                 val top = b.top.toFloat() / bitmap.height * size.height
                                 val right = b.right.toFloat() / bitmap.width * size.width
