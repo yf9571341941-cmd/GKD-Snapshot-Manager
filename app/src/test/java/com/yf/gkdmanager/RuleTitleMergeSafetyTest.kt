@@ -47,6 +47,16 @@ class RuleTitleMergeSafetyTest {
         assertEquals(RuleTitleMergeVerdict.BLOCKED, RuleTitleMergeSafety.assess(target, listOf(target), "DemoActivity", listOf(incoming)).verdict)
     }
 
+    @Test fun duplicateRulesInsideIncomingBatchAreHardBlocked() {
+        val target = group("""{"key":1,"name":"G","rules":[{"key":1,"matches":"[text=A]"}]}""")
+        val first = group("""{"matches":"[text=B]","action":"click"}""")
+        val second = group("""{"matches":"[text=B]","action":"click"}""")
+        assertEquals(
+            RuleTitleMergeVerdict.BLOCKED,
+            RuleTitleMergeSafety.assess(target, listOf(target), "DemoActivity", listOf(first, second)).verdict
+        )
+    }
+
     @Test fun aiParserFailsClosed() {
         assertEquals("UNCERTAIN", RuleTitleMergeSafety.parseAiDecision("not json").first)
         assertEquals("SAFE", RuleTitleMergeSafety.parseAiDecision("""{"decision":"SAFE","reasons":["compatible"]}""").first)
