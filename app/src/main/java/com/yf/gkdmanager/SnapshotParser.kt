@@ -80,12 +80,15 @@ data class SnapshotNode(
                     if (relation == ">") {
                         if (ancestor?.matchesCandidate(parentCandidate) == true) 1 else 0
                     } else {
-                        var matches = 0
+                        var matches = false
                         while (ancestor != null) {
-                            if (ancestor.matchesCandidate(parentCandidate)) matches++
+                            if (ancestor.matchesCandidate(parentCandidate)) {
+                                matches = true
+                                break
+                            }
                             ancestor = ancestor.parentId?.let { nodeById[it] }
                         }
-                        matches
+                        if (matches) 1 else 0
                     }
                 }
                 candidates += path to count
@@ -131,7 +134,8 @@ data class SnapshotResult(
     val activityId: String, val nodes: List<SnapshotNode>, val allNodes: List<SnapshotNode>,
     val screenshot: Bitmap?, val warnings: List<String>
 ) {
-    // Candidate selector counts are indexed once per imported snapshot and reused by every screen.
+    // The displayed selector and match count must use the same target path as rule generation.
+    // For non-clickable text/description nodes, include the nearest clickable ancestor.
     val selectorChecks: Map<Int, Pair<String, Int>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val counts = HashMap<String, Int>(allNodes.size * 3)
         allNodes.forEach { node ->
@@ -139,12 +143,23 @@ data class SnapshotResult(
                 counts[candidate] = (counts[candidate] ?: 0) + 1
             }
         }
-        val clickableCount = allNodes.count { it.clickable }
+        val nodeById = allNodes.associateBy { it.id }
         nodes.associate { node ->
-            val candidates = node.selectorCandidates().map { it to (counts[it] ?: 0) }
-            val best = candidates.firstOrNull { it.second == 1 }
-                ?: candidates.minByOrNull { it.second }
-                ?: ("@View[clickable=true]" to clickableCount)
+            val clickableParent = if (node.clickable) null else {
+                var parent = node.parentId?.let { nodeById[it] }
+                while (parent != null && !parent.clickable) {
+                    parent = parent.parentId?.let { nodeById[it] }
+                }
+                parent
+            }
+            val best = if (clickableParent == null) {
+                val candidates = node.selectorCandidates().map { it to (counts[it] ?: 0) }
+                candidates.firstOrNull { it.second == 1 }
+                    ?: candidates.minByOrNull { it.second }
+                    ?: ("@View[clickable=true]" to allNodes.count { it.clickable })
+            } else {
+                node.bestSelectorWithClickableAncestor(clickableParent, allNodes)
+            }
             node.id to best
         }
     }
