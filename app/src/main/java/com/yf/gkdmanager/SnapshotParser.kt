@@ -180,7 +180,8 @@ object SnapshotParser {
                     bounds = parseBounds(attr.get("bounds") ?: node.get("bounds"))
                         ?: parseBounds(attr)
                         ?: parseBounds(node),
-                    parentId = node.int("parentId") ?: node.int("parent"),
+                    // GKD 快照常见字段为 pid；兼容 parentId/parent，恢复节点父子层级。
+                    parentId = node.int("parentId") ?: node.int("parent") ?: node.int("pid"),
                     childCount = node.int("childCount") ?: node.getAsJsonArray("children")?.size() ?: 0,
                     longClickable = attr.bool("longClickable") ?: false,
                     enabled = attr.bool("enabled") ?: true
