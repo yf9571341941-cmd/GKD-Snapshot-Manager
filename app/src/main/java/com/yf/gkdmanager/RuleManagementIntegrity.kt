@@ -215,6 +215,7 @@ internal object RuleManagementIntegrity {
             val label = "合并配置.ruleMerges[$i]"
             val app = required(item, "appId", label)
             val group = required(item, "groupName", label)
+            if (app != null && app in deletedApps) errors += "$label 指向已永久删除的应用"
             val op = item.takeIf { it.isJsonObject }?.asJsonObject
             val fps = op?.get("sourceFingerprints")?.takeIf { it.isJsonArray }?.asJsonArray
             if (fps == null || fps.size() < 2) errors += "$label.sourceFingerprints 至少需要两个指纹"
