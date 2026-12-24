@@ -14,7 +14,7 @@ object TextLinkedRuleBuilder {
                 val check = snapshot.selectorChecks[parent.id]
                 if (check != null && check.second == 1 && check.first.contains("[clickable=true]")) {
                     val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
-                    val selector = check.first + " >2 [" + attr + "=\"" + escaped + "\"]"
+                    val selector = check.first + " >n [" + attr + "=\"" + escaped + "\"]"
                     val relatedCount = snapshot.allNodes.count { candidate ->
                         val sameValue = if (attr == "text") candidate.text == value else candidate.desc == value
                         if (!sameValue) false else {
