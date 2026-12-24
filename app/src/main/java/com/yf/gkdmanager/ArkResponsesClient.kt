@@ -27,7 +27,7 @@ internal object ArkResponsesClient {
 
     /** Sends only a small structural diagnostic; no screenshot, API key, or subscription token is included. */
     fun analyzeAmbiguity(apiKey: String, packageName: String, nodes: List<SnapshotNode>, targetIds: Set<Int>): Result {
-        val selected = nodes.filter { it.id in targetIds }.take(20)
+        val selected = nodes.filter { it.id in targetIds }
         val nodeById = nodes.associateBy { it.id }
         val payload = JsonArray()
         selected.forEach { node ->
