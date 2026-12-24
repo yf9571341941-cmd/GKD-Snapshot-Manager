@@ -35,9 +35,9 @@ data class SnapshotNode(
         text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
         if (clickable) {
             result += "@$type[clickable=true]"
-            result += "@$type[clickable=true][visibleToUser=$visible][enabled=$enabled][longClickable=$longClickable]"
+            result += "@$type[clickable=true][visibleToUser=$visible][longClickable=$longClickable]"
             bounds?.let {
-                result += "@$type[clickable=true][visibleToUser=$visible][enabled=$enabled][longClickable=$longClickable][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]"
+                result += "@$type[clickable=true][visibleToUser=$visible][longClickable=$longClickable][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]"
                 result += "@$type[clickable=true][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]"
             }
         }
