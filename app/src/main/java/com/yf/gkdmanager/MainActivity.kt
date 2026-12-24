@@ -284,8 +284,9 @@ private fun SnapshotManagerScreen() {
                     val point = requireNotNull(coordinatePoint)
                     val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
+                    val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
-                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${anchorCheck.first}（快照唯一匹配）")
+                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${previewAnchorCheck.first}（快照唯一匹配）")
                     appendLine("动作：clickCenter + position；matchRoot=true")
                     appendLine("注意：坐标点击仍依赖锚点节点触发；若应用完全不暴露任何可匹配节点，此规则无法自动触发。请在实机验证屏幕缩放及系统栏偏移。")
                 } else selectedNodes.forEachIndexed { index, node ->
