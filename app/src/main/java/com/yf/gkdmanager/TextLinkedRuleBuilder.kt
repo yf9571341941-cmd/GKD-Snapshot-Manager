@@ -16,7 +16,7 @@ object TextLinkedRuleBuilder {
                 }
                 if (parentSelector != null) {
                     val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
-                    val selector = parentSelector + " >n [" + attr + "=\"" + escaped + "\"]"
+                    val selector = buildTextTargetSelector(textNode, attr, value) + " <n " + parentSelector
                     val relatedCount = snapshot.allNodes.count { candidate ->
                         val sameValue = if (attr == "text") candidate.text == value else candidate.desc == value
                         if (!sameValue) false else {
@@ -35,5 +35,10 @@ object TextLinkedRuleBuilder {
             parent = parent.parentId?.let(byId::get)
         }
         return null
+    }
+    private fun buildTextTargetSelector(node: SnapshotNode, attr: String, value: String): String {
+        val type = node.className.substringAfterLast('.').ifBlank { "View" }
+        val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "$type[$attr=\"$escaped\"]"
     }
 }
