@@ -76,7 +76,10 @@ internal object RuleManagementIntegrity {
                 })
             }
             exclusions.add("deletedGroups", deletedGroups)
-            filterArray(names, "overrides") { !groupMatches(it) }
+            filterArray(names, "overrides") { item ->
+                !(item.isJsonObject && item.asJsonObject.get("appId")?.asString == appId &&
+                    item.asJsonObject.get("originalName")?.asString == groupName)
+            }
             filterArray(merges, "ruleMerges") { !groupMatches(it) }
             filterArray(merges, "selectorRepairs") { !groupMatches(it) }
             filterArray(merges, "groupMerges") { item ->
