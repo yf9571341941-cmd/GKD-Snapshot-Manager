@@ -33,7 +33,7 @@ data class SnapshotNode(
         desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
         text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
         if (clickable) result += "@$type[clickable=true]"
-        bounds?.let { result += "@$type[clickable=true][bounds=\"${it.left}, ${it.top}, ${it.right}, ${it.bottom}\"]" }
+        bounds?.let { result += "@$type[clickable=true][left=${it.left}][top=${it.top}][right=${it.right}][bottom=${it.bottom}]" }
         return result.toList()
     }
 
@@ -55,9 +55,12 @@ data class SnapshotNode(
         if (d != null && desc != d) return false
         if (t != null && text != t) return false
         if (selector.contains("[clickable=true]") && !clickable) return false
-        val b = Regex("""\[bounds="(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)"\]""").find(selector)
-        if (b != null) {
-            val n = b.groupValues.drop(1).map { it.toInt() }
+        val coordinateValues = listOf("left", "top", "right", "bottom").map { key ->
+            Regex("""\[$key=(-?\d+)\]""").find(selector)?.groupValues?.get(1)?.toIntOrNull()
+        }
+        if (coordinateValues.any { it != null }) {
+            if (coordinateValues.any { it == null }) return false
+            val n = coordinateValues.filterNotNull()
             if (bounds != NodeBounds(n[0], n[1], n[2], n[3])) return false
         }
         return true
