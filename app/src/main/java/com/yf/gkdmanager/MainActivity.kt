@@ -370,7 +370,7 @@ private fun SnapshotManagerScreen() {
                             if (item.activityId.isNotBlank()) addProperty("activityIds", item.activityId)
                             add("rules", JsonArray())
                         }
-                        if (!target.has("key")) {
+                        if (target.get("key") == null || target.get("key").isJsonNull) {
                             val nextGroupKey = (groups.mapNotNull { entry -> runCatching { entry.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
                             target.addProperty("key", nextGroupKey)
                         }
