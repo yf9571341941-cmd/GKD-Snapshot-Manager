@@ -122,6 +122,15 @@ internal object RuleTitleMergeSafety {
             if (allowed.size > 1) uncertainty += "目标组覆盖多个 Activity，新规则会继承整个组的 Activity 范围。"
         }
 
+        val incomingSignatures = incomingRules.map { incoming ->
+            val matches = incoming.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?: return blocked("待添加规则缺少有效 matches。")
+            val action = incoming.get("action")?.takeIf { it.isJsonPrimitive }?.asString ?: "click"
+            "$matches|$action"
+        }
+        if (incomingSignatures.distinct().size != incomingSignatures.size) {
+            return blocked("本次待添加规则之间存在重复 matches 与 action，已阻止重复写入。")
+        }
         incomingRules.forEach { incoming ->
             val matches = incoming.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
             if (matches.isNullOrBlank()) return blocked("待添加规则缺少有效 matches。")
