@@ -29,6 +29,8 @@ data class SnapshotNode(
     fun selectorCandidates(): List<String> {
         val type = className.substringAfterLast('.').ifBlank { "View" }
         val result = linkedSetOf<String>()
+        // Keep a class-only fallback for nodes without text, description or resource ID.
+        result += "@$type"
         // Prefer stable semantic attributes over screen coordinates.
         viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
         desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
