@@ -79,7 +79,7 @@ private fun SnapshotManagerScreen() {
     var existingTitle by remember { mutableStateOf("") }
     var groupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var safeMergeTitles by remember { mutableStateOf<List<String>>(emptyList()) }
-    var mergeTitleStatus by remember { mutableStateOf("读取主订阅后自动筛选可安全合并的标题组。") }
+    var mergeTitleStatus by remember { mutableStateOf("读取主订阅后自动筛选可安全添加规则的标题组。") }
     var mergeTitleBusy by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var subscriptionText by remember { mutableStateOf<String?>(null) }
@@ -177,12 +177,12 @@ private fun SnapshotManagerScreen() {
                 if (existingTitle !in safeMergeTitles) existingTitle = safeMergeTitles.firstOrNull().orEmpty()
                 if (safeMergeTitles.isEmpty() && mode == "merge") mode = "new"
                 mergeTitleStatus = when {
-                    safeMergeTitles.isNotEmpty() -> "找到 ${safeMergeTitles.size} 个可安全合并标题组。选中后仍会进行第二次审核。"
+                    safeMergeTitles.isNotEmpty() -> "找到 ${safeMergeTitles.size} 个可安全添加规则的标题组。选中后仍会进行第二次审核。"
                     uncertain.isNotEmpty() && (!arkEnabled || savedKey.isBlank()) ->
                         "没有本地可直接确认的标题组；另有 ${uncertain.size} 个标题组需要方舟 AI 复核，但 AI 未配置或已关闭。请新建独立标题。"
                     uncertain.isNotEmpty() && aiRejected > 0 ->
                         "没有通过安全审核的标题组（AI 已复核 ${aiChecked} 个，${aiRejected} 个未获通过）。请新建独立标题。"
-                    else -> "没有可安全合并的标题组，请新建独立标题。"
+                    else -> "没有通过安全审核的可添加标题组，请新建独立标题。"
                 }
             } catch (t: Throwable) {
                 safeMergeTitles = emptyList()
@@ -246,7 +246,7 @@ private fun SnapshotManagerScreen() {
                     "未能读取 dist 完整订阅；当前仅显示 custom 自定义标题，请检查网络后重新读取。"
                 }
                 safeMergeTitles = emptyList()
-                mergeTitleStatus = "订阅已读取，正在筛选安全合并标题组…"
+                mergeTitleStatus = "订阅已读取，正在筛选可安全添加规则的标题组…"
                 val tokenSaveNote = if (rememberToken) {
                     runCatching { TokenVault.save(context, secret) }
                         .fold({ "；Token 已在本机加密保存。" }, { "；本次读取成功，但本机加密保存失败，请检查设备安全存储。" })
@@ -299,9 +299,9 @@ private fun SnapshotManagerScreen() {
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
         if (title.isBlank()) { error = "规则标题不能为空"; return }
-        if (mode == "new" && title in groupNames) { error = "该标题已存在，请选择合并模式或修改标题"; return }
+        if (mode == "new" && title in groupNames) { error = "该标题已存在，请选择添加到已有标题组或修改标题"; return }
         if (mode == "merge" && title !in safeMergeTitles) {
-            error = "该标题组未通过安全审核，不能合并。请重新读取主订阅或新建独立标题。"
+            error = "该标题组未通过安全审核，不能添加规则。请重新读取主订阅或新建独立标题。"
             return
         }
         try {
@@ -455,17 +455,17 @@ private fun SnapshotManagerScreen() {
                     ?: run { error = "目标标题组已无法定位，请重新读取主订阅。"; return }
                 val assessment = RuleTitleMergeSafety.assess(candidate.group, candidate.allGroups, snap.activityId, newRules)
                 if (assessment.verdict == RuleTitleMergeVerdict.BLOCKED) {
-                    error = "二次安全审核未通过，已阻止合并：${assessment.reasons.joinToString("；")}"
+                    error = "二次安全审核未通过，已阻止添加：${assessment.reasons.joinToString("；")}"
                     return
                 }
                 if (assessment.verdict == RuleTitleMergeVerdict.NEEDS_AI && !mergeAuditApproved) {
                     val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
                     if (!arkEnabled || savedKey.isBlank()) {
-                        error = "本地二次审核存在不确定项，且方舟 AI 未配置或已关闭。为避免误合并，请新建独立标题。"
+                        error = "本地二次审核存在不确定项，且方舟 AI 未配置或已关闭。为避免误添加，请新建独立标题。"
                         return
                     }
                     arkBusy = true
-                    mergeTitleStatus = "目标标题组二次审核中，正在请求方舟 AI…"
+                    mergeTitleStatus = "目标标题组二次安全审核中，正在请求方舟 AI…"
                     scope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) {
@@ -480,11 +480,11 @@ private fun SnapshotManagerScreen() {
                                 mergeTitleStatus = "方舟 AI 复核通过；正在重新执行本地硬性检查…"
                                 buildPreview(aiAncestorOverrides, aiAttempted, true)
                             } else {
-                                error = "方舟 AI 未能确认该标题组可以安全合并，已阻止操作。\n${decision.second.joinToString("；").ifBlank { "审核结果不明确或存在风险" }}"
+                                error = "方舟 AI 未能确认该标题组可以安全添加规则，已阻止操作。\n${decision.second.joinToString("；").ifBlank { "审核结果不明确或存在风险" }}"
                                 mergeTitleStatus = "二次安全审核未通过，请新建独立标题。"
                             }
                         } catch (t: Throwable) {
-                            error = "方舟 AI 复核失败，已阻止合并：${t.message ?: "未知错误"}。请新建独立标题。"
+                            error = "方舟 AI 复核失败，已阻止添加：${t.message ?: "未知错误"}。请新建独立标题。"
                             mergeTitleStatus = "AI 复核失败，未放行合并。"
                         } finally {
                             arkBusy = false
@@ -509,7 +509,7 @@ private fun SnapshotManagerScreen() {
             preview = buildString {
                 appendLine("暂存预览（尚未写入 GitHub）")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
-                appendLine("规则组：$title（${if (mode == "new") "新建" else "合并到已有标题"}）")
+                appendLine("规则组：$title（${if (mode == "new") "新建独立标题" else "添加到已有标题组"}）")
                 appendLine("本次准备暂存：${staged.size} 条规则")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
@@ -1084,7 +1084,7 @@ private fun SnapshotManagerScreen() {
                                     RadioButton(mode == "new", { mode = "new" }); Text("新建独立标题")
                                     if (safeMergeTitles.isNotEmpty()) {
                                         Spacer(Modifier.width(14.dp))
-                                        RadioButton(mode == "merge", { mode = "merge" }); Text("合并安全标题组")
+                                        RadioButton(mode == "merge", { mode = "merge" }, enabled = safeMergeTitles.isNotEmpty()); Text("添加到已有标题组")
                                     }
                                 }
                                 Text(
@@ -1122,7 +1122,7 @@ private fun SnapshotManagerScreen() {
                                         }
                                     }
                                     if (safeMergeTitles.isEmpty()) Text(
-                                        "没有可安全合并的标题组。请新建独立标题；不会提供强制合并入口。",
+                                        "没有通过安全审核的可添加标题组。请新建独立标题；不会提供强制添加入口。",
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
