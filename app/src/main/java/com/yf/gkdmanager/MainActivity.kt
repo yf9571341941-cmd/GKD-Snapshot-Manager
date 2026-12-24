@@ -61,6 +61,7 @@ private fun SnapshotManagerScreen() {
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var expandedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var showUnselectedNodes by remember { mutableStateOf(false) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
@@ -115,6 +116,8 @@ private fun SnapshotManagerScreen() {
                     // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
                     selectedNodeIds = emptySet()
                     focusedNodeId = null
+                    expandedNodeIds = emptySet()
+                    showUnselectedNodes = false
                     coordinatePoint = null
                     coordinateMode = false
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
@@ -739,12 +742,26 @@ private fun SnapshotManagerScreen() {
                         Text(if (coordinateMode) "在截图点选目标位置，将自动命中并高亮对应节点。坐标按屏幕宽高比例保存。" else "已选择 ${selectedNodeIds.size} 个节点（含文字节点）；文字节点会关联最近的可点击父节点。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         if (!coordinateMode) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = { expandedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("展开全部控件") }
-                                TextButton(onClick = { expandedNodeIds = emptySet() }) { Text("折叠全部控件") }
+                                TextButton(onClick = { showUnselectedNodes = !showUnselectedNodes }) {
+                                    Text(if (showUnselectedNodes) "仅显示已选控件" else "展开其余 ${snap.nodes.count { it.id !in selectedNodeIds }} 个控件")
+                                }
+                                TextButton(onClick = { expandedNodeIds = snap.nodes.map { it.id }.toSet() }) { Text("展开详情") }
+                                TextButton(onClick = { expandedNodeIds = emptySet() }) { Text("折叠详情") }
                             }
                         }
                     }
-                    items(snap.nodes, key = { it.id }) { node ->
+                    val visibleNodes = if (showUnselectedNodes) snap.nodes else snap.nodes.filter { it.id in selectedNodeIds }
+                    if (!showUnselectedNodes && visibleNodes.size < snap.nodes.size) {
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("已折叠 ${snap.nodes.size - visibleNodes.size} 个未勾选控件", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { showUnselectedNodes = true }) { Text("展开") }
+                                }
+                            }
+                        }
+                    }
+                    items(visibleNodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
                         val focused = node.id == focusedNodeId
                         Card(
