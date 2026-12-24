@@ -27,7 +27,7 @@ internal object SubscriptionBuildMonitor {
     // Use the user's existing repository token to avoid anonymous GitHub API rate limits.
     suspend fun watch(commitSha: String, token: String, onProgress: (SubscriptionBuildProgress) -> Unit) {
         var lastDetail = "正在等待主订阅工作流启动…"
-        for (attempt in 0 until 30) {
+        for (attempt in 0 until 120) {
             try {
                 val run = withContext(Dispatchers.IO) { findRun(commitSha, token) }
                 if (run == null) {
@@ -38,7 +38,7 @@ internal object SubscriptionBuildMonitor {
                     val status = run.optString("status")
                     val conclusion = run.optString("conclusion")
                     var fraction: Float? = null
-                    if (attempt % 3 == 0 || status == "completed") {
+                    if (attempt % 2 == 0 || status == "completed") {
                         val jobs = withContext(Dispatchers.IO) { findJobs(runId, token) }
                         var total = 0
                         var completed = 0
@@ -92,7 +92,7 @@ internal object SubscriptionBuildMonitor {
                 } else message
                 onProgress(SubscriptionBuildProgress("检查构建状态时遇到网络问题", detail))
             }
-            delay(20_000)
+            delay(5_000)
         }
         onProgress(SubscriptionBuildProgress("仍在等待构建", "已检查约 10 分钟但未确认结束。可稍后打开 GitHub Actions 查看状态。"))
     }
