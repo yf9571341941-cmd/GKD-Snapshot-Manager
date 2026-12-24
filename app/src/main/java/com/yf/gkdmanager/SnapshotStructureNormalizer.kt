@@ -48,7 +48,7 @@ internal object SnapshotStructureNormalizer {
             val normalized = if (idFrequency[rawId] == 1 && numeric != null && numeric >= 0 && used.add(numeric)) {
                 numeric
             } else {
-                if (idFrequency[rawId] > 1) warnings += "发现重复节点 ID：$rawId；相关父子引用可能存在歧义。"
+                if ((idFrequency[rawId] ?: 0) > 1) warnings += "发现重复节点 ID：$rawId；相关父子引用可能存在歧义。"
                 while (nextGenerated in used) nextGenerated++
                 nextGenerated.also { used += it; nextGenerated++ }
             }
