@@ -63,6 +63,10 @@ private fun SnapshotManagerScreen() {
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     var token by remember { mutableStateOf(TokenVault.load(context).orEmpty()) }
     var rememberToken by remember { mutableStateOf(TokenVault.hasSaved(context)) }
+    var arkApiKey by remember { mutableStateOf(ArkApiKeyVault.load(context).orEmpty()) }
+    var arkBusy by remember { mutableStateOf(false) }
+    var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
+    var arkAnalysis by remember { mutableStateOf<String?>(null) }
     var mode by remember { mutableStateOf("new") }
     var newTitle by remember { mutableStateOf("") }
     var existingTitle by remember { mutableStateOf("") }
@@ -586,6 +590,43 @@ private fun SnapshotManagerScreen() {
                         )
                     }
                     item {
+                        if (arkAnalysis != null) {
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("AI 结构分析结果", fontWeight = FontWeight.Bold)
+                                    Text(arkAnalysis!!, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val key = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
+                                if (key.isBlank()) {
+                                    arkStatus = "请先在火山方舟 AI 辅助区域填写并保存 API Key。"
+                                } else if (selectedNodeIds.isEmpty()) {
+                                    arkStatus = "请先选择需要分析的节点。"
+                                } else {
+                                    arkBusy = true
+                                    arkAnalysis = null
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                ArkResponsesClient.analyzeAmbiguity(key, snap.packageName, snap.allNodes, selectedNodeIds)
+                                            }
+                                            arkAnalysis = result.text
+                                            ArkApiKeyVault.save(context, key)
+                                            arkStatus = "AI 结构分析完成；规则仍需通过本地唯一性检查。"
+                                        } catch (t: Throwable) {
+                                            arkStatus = t.message ?: "AI 分析失败；请继续使用本地解析。"
+                                        } finally { arkBusy = false }
+                                    }
+                                }
+                            },
+                            enabled = !arkBusy && selectedNodeIds.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (arkBusy) "AI 正在分析…" else "AI 分析已选节点的父子结构") }
+                    }
+                    item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("2. 控件选择模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -629,11 +670,75 @@ private fun SnapshotManagerScreen() {
                                     Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
                                     Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
                                     val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
-                                    Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
-                                    Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
+                                    Text("实际规则选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
+                                    Text("完整选择器路径匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
                                         color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                                 }
                             }
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("火山方舟 AI 辅助", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("模型：Doubao-Seed-2.2-turbo（预置推理接入点）", style = MaterialTheme.typography.bodySmall)
+                            Text("本地解析始终优先。AI 只分析快照中已有的节点层级，不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(
+                                value = arkApiKey,
+                                onValueChange = { arkApiKey = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("火山方舟 API Key") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        if (arkApiKey.isBlank()) {
+                                            ArkApiKeyVault.clear(context)
+                                            arkStatus = "请先填写 API Key。"
+                                        } else {
+                                            runCatching { ArkApiKeyVault.save(context, arkApiKey.trim()) }
+                                                .onSuccess { arkStatus = "API Key 已加密保存在本机。" }
+                                                .onFailure { arkStatus = it.message ?: "API Key 保存失败。" }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("加密保存") }
+                                OutlinedButton(
+                                    onClick = {
+                                        ArkApiKeyVault.clear(context)
+                                        arkApiKey = ""
+                                        arkStatus = "已清除本机保存的 API Key。"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("清除密钥") }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val key = arkApiKey.trim()
+                                    if (key.isBlank()) {
+                                        arkStatus = "请先填写 API Key。"
+                                    } else {
+                                        arkBusy = true
+                                        arkStatus = "正在测试方舟连接…"
+                                        scope.launch {
+                                            try {
+                                                val result = withContext(Dispatchers.IO) { ArkResponsesClient.testConnection(key) }
+                                                ArkApiKeyVault.save(context, key)
+                                                arkStatus = "连接成功，API Key 已加密保存。模型响应：${result.text.take(100)}"
+                                            } catch (t: Throwable) {
+                                                arkStatus = t.message ?: "连接失败；本地解析不受影响。"
+                                            } finally { arkBusy = false }
+                                        }
+                                    }
+                                },
+                                enabled = !arkBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (arkBusy) "正在连接…" else "测试连接并保存") }
+                            Text(arkStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            Text("接口：火山方舟 Responses API · 额度受限时不自动切换其他服务。", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
