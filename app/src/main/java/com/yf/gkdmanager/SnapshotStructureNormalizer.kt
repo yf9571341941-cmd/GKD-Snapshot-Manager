@@ -180,9 +180,13 @@ internal object SnapshotStructureNormalizer {
     }
 
     private fun rawId(node: JsonObject): String? {
-        val sources = listOfNotNull(node.getAsJsonObject("attr"), node.getAsJsonObject("attrs"), node)
-        return sources.firstNotNullOfOrNull { source ->
-            idKeys.firstNotNullOfOrNull { key -> source.get(key)?.let(::referenceValue) }
+        val direct = listOf("id", "nodeId", "uid", "index").firstNotNullOfOrNull { key ->
+            node.get(key)?.let(::referenceValue)
+        }
+        if (direct != null) return direct
+        val nested = listOfNotNull(node.getAsJsonObject("attr"), node.getAsJsonObject("attrs"))
+        return nested.firstNotNullOfOrNull { source ->
+            listOf("nodeId", "uid", "index").firstNotNullOfOrNull { key -> source.get(key)?.let(::referenceValue) }
         }
     }
 
