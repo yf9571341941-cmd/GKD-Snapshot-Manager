@@ -55,7 +55,10 @@ class RuleManagementIntegrityTest {
     @Test
     fun deletingMergedGroupTombstonesEveryOriginalGroup() {
         val merges = """{"ruleMerges":[],"groupMerges":[{"appId":"demo.app","sourceGroupNames":["A","B"],"targetName":"Combined","sourceGroups":[{"name":"A","rules":[]},{"name":"B","rules":[]}]}],"selectorRepairs":[]}"""
-        val result = RuleManagementIntegrity.cleanup(emptyExclusions, emptyNames, merges, "demo.app", "Combined")
+        val names = """{"overrides":[{"appId":"demo.app","originalName":"A","newName":"A renamed"},{"appId":"demo.app","originalName":"Combined","newName":"Combined renamed"}]}"""
+        val result = RuleManagementIntegrity.cleanup(emptyExclusions, names, merges, "demo.app", "Combined")
+        assertFalse(result.nameOverrides.contains("A renamed"))
+        assertFalse(result.nameOverrides.contains("Combined renamed"))
         assertTrue(result.exclusions.contains("\"groupName\":\"A\""))
         assertTrue(result.exclusions.contains("\"groupName\":\"B\""))
         assertFalse(result.mergeOperations.contains("sourceGroupNames"))
