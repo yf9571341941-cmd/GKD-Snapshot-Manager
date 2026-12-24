@@ -631,6 +631,11 @@ private fun SnapshotManagerScreen() {
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text("展开剩余 ${allTextOptions.size - visibleTextOptions.size} 项") }
                                     }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 item {
                     Card {
