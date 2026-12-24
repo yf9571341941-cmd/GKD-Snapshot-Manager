@@ -68,6 +68,7 @@ private fun SnapshotManagerScreen() {
     var arkBusy by remember { mutableStateOf(false) }
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
+    var showArkAnalysisDialog by remember { mutableStateOf(false) }
     var arkEnabled by remember {
         mutableStateOf(context.getSharedPreferences("ark_settings", Context.MODE_PRIVATE).getBoolean("enabled", true))
     }
@@ -243,10 +244,12 @@ private fun SnapshotManagerScreen() {
                                     ArkResponsesClient.analyzeAmbiguity(savedKey, snap.packageName, snap.allNodes, invalid.map { it.id }.toSet())
                                 }
                                 arkAnalysis = result.text
+                                showArkAnalysisDialog = true
                                 ArkApiKeyVault.save(context, savedKey)
                                 arkStatus = "本地解析未能唯一定位，方舟结构分析已完成；仍需本地唯一性校验通过才能生成规则。"
                             } catch (t: Throwable) {
                                 arkAnalysis = t.message ?: "方舟分析失败；请继续使用本地解析或调整节点。"
+                                showArkAnalysisDialog = true
                                 arkStatus = arkAnalysis.orEmpty()
                             } finally { arkBusy = false }
                         }
@@ -638,10 +641,13 @@ private fun SnapshotManagerScreen() {
                                                 ArkResponsesClient.analyzeAmbiguity(key, snap.packageName, snap.allNodes, selectedNodeIds)
                                             }
                                             arkAnalysis = result.text
+                                            showArkAnalysisDialog = true
                                             ArkApiKeyVault.save(context, key)
                                             arkStatus = "AI 结构分析完成；规则仍需通过本地唯一性检查。"
                                         } catch (t: Throwable) {
                                             arkStatus = t.message ?: "AI 分析失败；请继续使用本地解析。"
+                                            arkAnalysis = arkStatus
+                                            showArkAnalysisDialog = true
                                         } finally { arkBusy = false }
                                     }
                                 }
@@ -950,7 +956,15 @@ private fun SnapshotManagerScreen() {
                     )
                 }
             }
-                if (showClearSnapshotConfirm) {
+                if (showArkAnalysisDialog) {
+            AlertDialog(
+                onDismissRequest = { showArkAnalysisDialog = false },
+                title = { Text("AI 结构分析结果") },
+                text = { Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium) },
+                confirmButton = { TextButton(onClick = { showArkAnalysisDialog = false }) { Text("知道了") } }
+            )
+        }
+        if (showClearSnapshotConfirm) {
             AlertDialog(
                 onDismissRequest = { showClearSnapshotConfirm = false },
                 title = { Text("清理当前快照？") },
