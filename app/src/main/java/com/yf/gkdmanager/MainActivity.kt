@@ -78,9 +78,6 @@ private fun SnapshotManagerScreen() {
     var newTitle by remember { mutableStateOf("") }
     var existingTitle by remember { mutableStateOf("") }
     var groupNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    var safeMergeTitles by remember { mutableStateOf<List<String>>(emptyList()) }
-    var mergeTitleStatus by remember { mutableStateOf("读取主订阅后自动筛选可安全添加规则的标题组。") }
-    var mergeTitleBusy by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var subscriptionText by remember { mutableStateOf<String?>(null) }
     var publishedSubscriptionText by remember { mutableStateOf<String?>(null) }
@@ -128,68 +125,6 @@ private fun SnapshotManagerScreen() {
                     error = t.message ?: "快照解析失败"
                     snapshot = null
                 } finally { busy = false }
-            }
-        }
-    }
-
-    fun refreshSafeMergeTitles() {
-        val snap = snapshot ?: return
-        val customText = subscriptionText ?: return
-        val publishedText = publishedSubscriptionText
-        mergeTitleBusy = true
-        safeMergeTitles = emptyList()
-        mergeTitleStatus = "正在进行本地安全审核…"
-        scope.launch {
-            try {
-                val candidates = withContext(Dispatchers.Default) {
-                    RuleTitleMergeSafety.collectCandidates(snap.packageName, snap.activityId, publishedText, customText)
-                }
-                val safe = candidates.filter { it.assessment.verdict == RuleTitleMergeVerdict.SAFE }
-                    .map { it.name }.toMutableList()
-                val uncertain = candidates.filter { it.assessment.verdict == RuleTitleMergeVerdict.NEEDS_AI }
-                val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
-                var aiChecked = 0
-                var aiRejected = 0
-                if (uncertain.isNotEmpty() && arkEnabled && savedKey.isNotBlank()) {
-                    mergeTitleStatus = "本地审核完成；${uncertain.size} 个边界情况交由方舟 AI 复核…"
-                    for (candidate in uncertain) {
-                        try {
-                            val result = withContext(Dispatchers.IO) {
-                                ArkResponsesClient.auditRuleTitleMerge(
-                                    savedKey, snap.packageName, snap.activityId,
-                                    candidate.group, candidate.allGroups, emptyList()
-                                )
-                            }
-                            aiChecked++
-                            val decision = RuleTitleMergeSafety.parseAiDecision(result.text)
-                            val hardCheck = RuleTitleMergeSafety.assess(candidate.group, candidate.allGroups, snap.activityId)
-                            if (decision.first == "SAFE" && hardCheck.verdict != RuleTitleMergeVerdict.BLOCKED) {
-                                if (candidate.name !in safe) safe += candidate.name
-                            } else {
-                                aiRejected++
-                            }
-                        } catch (_: Throwable) {
-                            aiRejected++
-                        }
-                    }
-                }
-                safeMergeTitles = safe.distinct()
-                if (existingTitle !in safeMergeTitles) existingTitle = safeMergeTitles.firstOrNull().orEmpty()
-                if (safeMergeTitles.isEmpty() && mode == "merge") mode = "new"
-                mergeTitleStatus = when {
-                    safeMergeTitles.isNotEmpty() -> "找到 ${safeMergeTitles.size} 个可安全添加规则的标题组。选中后仍会进行第二次审核。"
-                    uncertain.isNotEmpty() && (!arkEnabled || savedKey.isBlank()) ->
-                        "没有本地可直接确认的标题组；另有 ${uncertain.size} 个标题组需要方舟 AI 复核，但 AI 未配置或已关闭。请新建独立标题。"
-                    uncertain.isNotEmpty() && aiRejected > 0 ->
-                        "没有通过安全审核的标题组（AI 已复核 ${aiChecked} 个，${aiRejected} 个未获通过）。请新建独立标题。"
-                    else -> "没有通过安全审核的可添加标题组，请新建独立标题。"
-                }
-            } catch (t: Throwable) {
-                safeMergeTitles = emptyList()
-                mergeTitleStatus = "标题组安全审核失败：${t.message ?: "未知错误"}。为避免误合并，请新建独立标题。"
-                if (mode == "merge") mode = "new"
-            } finally {
-                mergeTitleBusy = false
             }
         }
     }
@@ -245,8 +180,7 @@ private fun SnapshotManagerScreen() {
                 } else {
                     "未能读取 dist 完整订阅；当前仅显示 custom 自定义标题，请检查网络后重新读取。"
                 }
-                safeMergeTitles = emptyList()
-                mergeTitleStatus = "订阅已读取，正在筛选可安全添加规则的标题组…"
+                existingTitle = groupNames.firstOrNull().orEmpty()
                 val tokenSaveNote = if (rememberToken) {
                     runCatching { TokenVault.save(context, secret) }
                         .fold({ "；Token 已在本机加密保存。" }, { "；本次读取成功，但本机加密保存失败，请检查设备安全存储。" })
@@ -255,7 +189,6 @@ private fun SnapshotManagerScreen() {
                     ""
                 }
                 status = "已读取主订阅 custom/gkd.json5；${groupSourceNote} 订阅 ID、version、checkUpdateUrl 不会被修改。$tokenSaveNote"
-                refreshSafeMergeTitles()
             } catch (t: Throwable) {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
@@ -264,8 +197,7 @@ private fun SnapshotManagerScreen() {
 
     fun buildPreview(
         aiAncestorOverrides: Map<Int, Int> = emptyMap(),
-        aiAttempted: Boolean = false,
-        mergeAuditApproved: Boolean = false
+        aiAttempted: Boolean = false
     ) {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
@@ -300,8 +232,8 @@ private fun SnapshotManagerScreen() {
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
         if (title.isBlank()) { error = "规则标题不能为空"; return }
         if (mode == "new" && title in groupNames) { error = "该标题已存在，请选择添加到已有标题组或修改标题"; return }
-        if (mode == "merge" && title !in safeMergeTitles) {
-            error = "该标题组未通过安全审核，不能添加规则。请重新读取主订阅或新建独立标题。"
+        if (mode == "merge" && title !in groupNames) {
+            error = "请选择当前应用下已有的标题组。"
             return
         }
         try {
@@ -446,51 +378,6 @@ private fun SnapshotManagerScreen() {
                     if (parent != null) addProperty("matchRoot", true)
                     addProperty("action", "click")
                     if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
-                }
-            }
-            if (mode == "merge") {
-                val candidate = RuleTitleMergeSafety.collectCandidates(
-                    snap.packageName, snap.activityId, publishedSubscriptionText, source
-                ).firstOrNull { it.name == title }
-                    ?: run { error = "目标标题组已无法定位，请重新读取主订阅。"; return }
-                val assessment = RuleTitleMergeSafety.assess(candidate.group, candidate.allGroups, snap.activityId, newRules)
-                if (assessment.verdict == RuleTitleMergeVerdict.BLOCKED) {
-                    error = "二次安全审核未通过，已阻止添加：${assessment.reasons.joinToString("；")}"
-                    return
-                }
-                if (assessment.verdict == RuleTitleMergeVerdict.NEEDS_AI && !mergeAuditApproved) {
-                    val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
-                    if (!arkEnabled || savedKey.isBlank()) {
-                        error = "本地二次审核存在不确定项，且方舟 AI 未配置或已关闭。为避免误添加，请新建独立标题。"
-                        return
-                    }
-                    arkBusy = true
-                    mergeTitleStatus = "目标标题组二次安全审核中，正在请求方舟 AI…"
-                    scope.launch {
-                        try {
-                            val result = withContext(Dispatchers.IO) {
-                                ArkResponsesClient.auditRuleTitleMerge(
-                                    savedKey, snap.packageName, snap.activityId,
-                                    candidate.group, candidate.allGroups, newRules
-                                )
-                            }
-                            val decision = RuleTitleMergeSafety.parseAiDecision(result.text)
-                            val hardCheck = RuleTitleMergeSafety.assess(candidate.group, candidate.allGroups, snap.activityId, newRules)
-                            if (decision.first == "SAFE" && hardCheck.verdict != RuleTitleMergeVerdict.BLOCKED) {
-                                mergeTitleStatus = "方舟 AI 复核通过；正在重新执行本地硬性检查…"
-                                buildPreview(aiAncestorOverrides, aiAttempted, true)
-                            } else {
-                                error = "方舟 AI 未能确认该标题组可以安全添加规则，已阻止操作。\n${decision.second.joinToString("；").ifBlank { "审核结果不明确或存在风险" }}"
-                                mergeTitleStatus = "二次安全审核未通过，请新建独立标题。"
-                            }
-                        } catch (t: Throwable) {
-                            error = "方舟 AI 复核失败，已阻止添加：${t.message ?: "未知错误"}。请新建独立标题。"
-                            mergeTitleStatus = "AI 复核失败，未放行合并。"
-                        } finally {
-                            arkBusy = false
-                        }
-                    }
-                    return
                 }
             }
             val staged = newRules.map { rule ->
@@ -1085,15 +972,15 @@ private fun SnapshotManagerScreen() {
                                     Spacer(Modifier.width(14.dp))
                                     RadioButton(
                                         selected = mode == "merge",
-                                        onClick = { if (safeMergeTitles.isNotEmpty()) mode = "merge" },
-                                        enabled = safeMergeTitles.isNotEmpty()
+                                        onClick = { if (groupNames.isNotEmpty()) mode = "merge" },
+                                        enabled = groupNames.isNotEmpty()
                                     )
                                     Text("添加到已有标题组")
                                 }
                                 Text(
-                                    if (mergeTitleBusy) "正在审核可添加标题组…" else mergeTitleStatus,
+                                    "仅显示当前应用（${snapshot?.packageName.orEmpty()}）下的已有标题组；选择后直接追加规则。",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (safeMergeTitles.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.secondary
                                 )
                                 if (mode == "new") {
                                     OutlinedTextField(
@@ -1116,7 +1003,7 @@ private fun SnapshotManagerScreen() {
                                         ExposedDropdownMenu(
                                             expanded = menuExpanded, onDismissRequest = { menuExpanded = false }
                                         ) {
-                                            safeMergeTitles.forEach { name ->
+                                            groupNames.forEach { name ->
                                                 DropdownMenuItem(text = { Text(name) }, onClick = {
                                                     existingTitle = name
                                                     menuExpanded = false
@@ -1124,15 +1011,15 @@ private fun SnapshotManagerScreen() {
                                             }
                                         }
                                     }
-                                    if (safeMergeTitles.isEmpty()) Text(
-                                        "没有通过安全审核的可添加标题组。请新建独立标题；不会提供强制添加入口。",
-                                        color = MaterialTheme.colorScheme.error
+                                    if (groupNames.isEmpty()) Text(
+                                        "当前应用暂无已有标题组，请选择新建独立标题。",
+                                        color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                                 Button(
                                     onClick = { buildPreview() },
                                     enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && selectedNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
-                                        (mode == "new" || (safeMergeTitles.isNotEmpty() && existingTitle in safeMergeTitles)),
+                                        (mode == "new" || (groupNames.isNotEmpty() && existingTitle in groupNames)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
                             }
