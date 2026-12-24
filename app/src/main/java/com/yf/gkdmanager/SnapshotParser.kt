@@ -77,12 +77,16 @@ data class SnapshotNode(
                 val count = nodes.sumOf { candidateChild ->
                     if (!candidateChild.matchesCandidate(childCandidate)) return@sumOf 0
                     var ancestor = candidateChild.parentId?.let { nodeById[it] }
-                    var matches = 0
-                    while (ancestor != null) {
-                        if (ancestor.matchesCandidate(parentCandidate)) matches++
-                        ancestor = ancestor.parentId?.let { nodeById[it] }
+                    if (relation == ">") {
+                        if (ancestor?.matchesCandidate(parentCandidate) == true) 1 else 0
+                    } else {
+                        var matches = 0
+                        while (ancestor != null) {
+                            if (ancestor.matchesCandidate(parentCandidate)) matches++
+                            ancestor = ancestor.parentId?.let { nodeById[it] }
+                        }
+                        matches
                     }
-                    matches
                 }
                 candidates += path to count
             }
