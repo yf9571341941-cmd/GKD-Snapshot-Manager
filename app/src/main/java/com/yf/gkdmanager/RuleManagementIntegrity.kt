@@ -142,6 +142,17 @@ internal object RuleManagementIntegrity {
             }
 
             val targetDeletedFingerprints = ruleFingerprints.toMutableSet()
+            // A repaired selector may have been produced from a merged rule. Expand its
+            // source fingerprint before pruning rule-merge operations.
+            val repairs = merges.get("selectorRepairs")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
+            repairs.forEach { item ->
+                val op = item.takeIf { it.isJsonObject }?.asJsonObject
+                val affected = groupMatches(item) && (
+                    op?.get("sourceFingerprint")?.asString in ruleFingerprints ||
+                    op?.get("repairedFingerprint")?.asString in ruleFingerprints
+                )
+                if (affected) op?.get("sourceFingerprint")?.asString?.let { targetDeletedFingerprints.add(it) }
+            }
             val ruleOps = merges.get("ruleMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val keptOps = JsonArray()
             ruleOps.forEach { item ->
@@ -150,8 +161,8 @@ internal object RuleManagementIntegrity {
                     val op = item.asJsonObject
                     val sources = op.get("sourceFingerprints")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
                     val mergedFp = op.get("mergedRule")?.let { fingerprint(it) }
-                    val affected = sources.any { it.isJsonPrimitive && it.asString in ruleFingerprints } ||
-                        (mergedFp != null && mergedFp in ruleFingerprints)
+                    val affected = sources.any { it.isJsonPrimitive && it.asString in targetDeletedFingerprints } ||
+                        (mergedFp != null && mergedFp in targetDeletedFingerprints)
                     if (affected) {
                         removed++
                         sources.filter { it.isJsonPrimitive }.forEach { targetDeletedFingerprints.add(it.asString) }
@@ -160,7 +171,6 @@ internal object RuleManagementIntegrity {
             }
             merges.add("ruleMerges", keptOps)
 
-            val repairs = merges.get("selectorRepairs")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val keptRepairs = JsonArray()
             repairs.forEach { item ->
                 val op = item.takeIf { it.isJsonObject }?.asJsonObject
