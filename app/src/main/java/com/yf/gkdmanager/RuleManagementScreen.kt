@@ -508,6 +508,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         busy = true; error = null
         scope.launch {
             try {
+                val integrity = RuleManagementIntegrity.validate(configText, nameOverridesText, body)
+                if (!integrity.valid) throw IllegalStateException(
+                    "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\\n") { "• $it" }
+                )
                 val latest = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
                 if (latest.second != mergeOpsSha) throw IllegalStateException("合并配置已被其他操作更新，请重新读取后再操作。")
                 val result = withContext(Dispatchers.IO) { RMApi.writeMergeConfig(secret.trim(), body, mergeOpsSha, info) }
@@ -705,6 +709,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                             busy = true
                             scope.launch {
                                 try {
+                                    val integrity = RuleManagementIntegrity.validate(configText, body, mergeOpsText)
+                                    if (!integrity.valid) throw IllegalStateException(
+                                        "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\\n") { "• $it" }
+                                    )
                                     val latest = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
                                     if (latest.second != nameOverridesSha) throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作。")
                                     val result = withContext(Dispatchers.IO) { RMApi.writeNameConfig(secret.trim(), body, nameOverridesSha, "rename group ${target.originalName}") }
