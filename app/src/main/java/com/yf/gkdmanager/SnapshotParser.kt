@@ -73,7 +73,7 @@ data class SnapshotNode(
         for (parentCandidate in parentCandidates) {
             for (childCandidate in childCandidates) {
                 val relation = if (parentId == parent.id) ">" else ">n"
-                val path = "$parentCandidate $relation \${childCandidate.removePrefix("@")}"
+                val path = "$parentCandidate $relation ${childCandidate.removePrefix("@")}"
                 val count = nodes.sumOf { candidateChild ->
                     if (!candidateChild.matchesCandidate(childCandidate)) return@sumOf 0
                     var ancestor = candidateChild.parentId?.let { nodeById[it] }
@@ -89,7 +89,7 @@ data class SnapshotNode(
         }
         return candidates.firstOrNull { it.second == 1 }
             ?: candidates.minByOrNull { it.second }
-            ?: ("\${parent.toSelector()} >n \${toSelector().removePrefix("@")}" to 0)
+            ?: ("${parent.toSelector()} >n ${toSelector().removePrefix("@")}" to 0)
     }
 
     internal fun matchesCandidate(selector: String): Boolean {
