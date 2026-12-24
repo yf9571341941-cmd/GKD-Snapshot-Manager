@@ -622,7 +622,9 @@ private fun SnapshotManagerScreen() {
                         OutlinedButton(
                             onClick = {
                                 val key = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
-                                if (key.isBlank()) {
+                                if (!arkEnabled) {
+                                    arkStatus = "AI 总开关已关闭；当前仅使用本地解析。"
+                                } else if (key.isBlank()) {
                                     arkStatus = "请先在火山方舟 AI 辅助区域填写并保存 API Key。"
                                 } else if (selectedNodeIds.isEmpty()) {
                                     arkStatus = "请先选择需要分析的节点。"
@@ -643,9 +645,9 @@ private fun SnapshotManagerScreen() {
                                     }
                                 }
                             },
-                            enabled = !arkBusy && selectedNodeIds.isNotEmpty(),
+                            enabled = arkEnabled && !arkBusy && selectedNodeIds.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (arkBusy) "AI 正在分析…" else "AI 分析已选节点的父子结构") }
+                        ) { Text(if (!arkEnabled) "AI 已关闭" else if (arkBusy) "AI 正在分析…" else "AI 分析已选节点的父子结构") }
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
