@@ -174,7 +174,13 @@ private fun SnapshotManagerScreen() {
                 val publishedNames = publishedApp?.getAsJsonArray("groups")?.mapNotNull {
                     runCatching { it.asJsonObject.get("name")?.asString }.getOrNull()
                 } ?: emptyList()
-                groupNames = (publishedNames + customNames).filter { it.isNotBlank() }.distinct()
+                groupNames = if (publishedText != null) {
+                    RuleTitleMergeSafety.collectCandidates(
+                        snapshot?.packageName.orEmpty(), snapshot?.activityId.orEmpty(), publishedText, loaded.first
+                    ).filter { it.assessment.verdict != RuleTitleMergeVerdict.BLOCKED }.map { it.name }
+                } else {
+                    emptyList()
+                }
                 groupSourceNote = if (publishedText != null) {
                     "标题目录来自已发布 dist 完整订阅，并补充 custom 自定义标题。"
                 } else {
@@ -1030,10 +1036,10 @@ private fun SnapshotManagerScreen() {
                                         onClick = { if (groupNames.isNotEmpty()) mode = "merge" },
                                         enabled = groupNames.isNotEmpty()
                                     )
-                                    Text("添加到已有标题组")
+                                    Text("安全添加到已有标题组")
                                 }
                                 Text(
-                                    "仅显示当前应用（${snapshot?.packageName.orEmpty()}）下的已有标题组；选择后直接追加规则。",
+                                    "仅列出本地结构初筛未发现硬性冲突的同应用标题组。选择后还必须通过功能分类与执行范围审核；审核不通过或无法确认时，请新建独立标题。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
@@ -1052,7 +1058,7 @@ private fun SnapshotManagerScreen() {
                                     ) {
                                         OutlinedTextField(
                                             value = existingTitle, onValueChange = {}, readOnly = true,
-                                            label = { Text("选择已有规则标题") },
+                                            label = { Text("选择安全候选标题组") },
                                             modifier = Modifier.menuAnchor().fillMaxWidth()
                                         )
                                         ExposedDropdownMenu(
@@ -1067,13 +1073,13 @@ private fun SnapshotManagerScreen() {
                                         }
                                     }
                                     if (groupNames.isEmpty()) Text(
-                                        "当前应用暂无已有标题组，请选择新建独立标题。",
+                                        "当前应用没有通过本地初筛的安全候选标题组，请新建独立标题。",
                                         color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && selectedNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
+                                    enabled = !busy && !arkBusy && snapshot != null && (if (coordinateMode) coordinatePoint != null && selectedNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || (groupNames.isNotEmpty() && existingTitle in groupNames)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
