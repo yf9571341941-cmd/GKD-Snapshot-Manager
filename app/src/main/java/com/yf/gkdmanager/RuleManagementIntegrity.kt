@@ -46,6 +46,20 @@ internal object RuleManagementIntegrity {
         fun groupMatches(item: com.google.gson.JsonElement): Boolean =
             groupName != null && appMatches(item) &&
                 item.asJsonObject.get("groupName")?.asString == groupName
+        fun addDeletedGroup(name: String, array: JsonArray) {
+            if (array.none { appMatches(it) && it.asJsonObject.get("groupName")?.asString == name }) {
+                array.add(JsonObject().apply { addProperty("appId", appId); addProperty("groupName", name) })
+            }
+        }
+        fun addDeletedRule(name: String, fingerprint: String, array: JsonArray) {
+            if (array.none { appMatches(it) &&
+                    it.asJsonObject.get("groupName")?.asString == name &&
+                    it.asJsonObject.get("fingerprint")?.asString == fingerprint }) {
+                array.add(JsonObject().apply {
+                    addProperty("appId", appId); addProperty("groupName", name); addProperty("fingerprint", fingerprint)
+                })
+            }
+        }
 
         if (groupName == null) {
             // The deletedApps tombstone is intentionally retained so upstream updates
@@ -69,12 +83,7 @@ internal object RuleManagementIntegrity {
                 filterArray(exclusions, key) { !groupMatches(it) }
             }
             val deletedGroups = exclusions.get("deletedGroups")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
-            if (deletedGroups.none { groupMatches(it) }) {
-                deletedGroups.add(JsonObject().apply {
-                    addProperty("appId", appId)
-                    addProperty("groupName", groupName)
-                })
-            }
+            addDeletedGroup(groupName, deletedGroups)
             exclusions.add("deletedGroups", deletedGroups)
             filterArray(names, "overrides") { item ->
                 !(item.isJsonObject && item.asJsonObject.get("appId")?.asString == appId &&
@@ -82,41 +91,54 @@ internal object RuleManagementIntegrity {
             }
             filterArray(merges, "ruleMerges") { !groupMatches(it) }
             filterArray(merges, "selectorRepairs") { !groupMatches(it) }
-            filterArray(merges, "groupMerges") { item ->
-                if (!appMatches(item)) true
+            val groupOps = merges.get("groupMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
+            val keptGroupOps = JsonArray()
+            groupOps.forEach { item ->
+                if (!appMatches(item)) keptGroupOps.add(item)
                 else {
                     val op = item.asJsonObject
-                    val sources = op.get("sourceGroupNames")?.takeIf { it.isJsonArray }?.asJsonArray
+                    val sources = op.get("sourceGroupNames")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
                     val target = op.get("targetName")?.asString
-                    target != groupName && (sources == null || sources.none { it.asString == groupName })
+                    val isAffected = target == groupName || sources.any { it.isJsonPrimitive && it.asString == groupName }
+                    if (isAffected) {
+                        removed++
+                        if (target == groupName) sources.filter { it.isJsonPrimitive }.forEach {
+                            addDeletedGroup(it.asString, deletedGroups)
+                        }
+                    } else keptGroupOps.add(item)
                 }
             }
+            merges.add("groupMerges", keptGroupOps)
+            exclusions.add("deletedGroups", deletedGroups)
         } else {
             val deletedRules = exclusions.get("deletedRules")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val excludedRules = exclusions.get("excludedRules")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
-            val alreadyDeleted = deletedRules.filter { appMatches(it) && it.asJsonObject.get("groupName")?.asString == groupName }
-                .mapNotNull { it.asJsonObject.get("fingerprint")?.asString }.toSet()
-            ruleFingerprints.forEach { fp ->
-                if (fp !in alreadyDeleted) deletedRules.add(JsonObject().apply {
-                    addProperty("appId", appId); addProperty("groupName", groupName); addProperty("fingerprint", fp)
-                })
+            val groupMergeOps = merges.get("groupMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
+            val groupMerge = groupMergeOps.firstOrNull {
+                appMatches(it) && it.asJsonObject.get("targetName")?.asString == groupName
+            }?.asJsonObject
+            val sourceGroupByFingerprint = mutableMapOf<String, MutableSet<String>>()
+            if (groupMerge != null) {
+                val sourceGroups = groupMerge.get("sourceGroups")?.takeIf { it.isJsonArray }?.asJsonArray
+                    ?: throw IllegalArgumentException("该规则组来自组合并，但缺少原始组数据；请先撤销组合并，再删除细分规则。")
+                sourceGroups.forEachIndexed { index, sourceGroup ->
+                    if (!sourceGroup.isJsonObject) return@forEachIndexed
+                    val sourceName = sourceGroup.asJsonObject.get("name")?.asString
+                        ?: groupMerge.get("sourceGroupNames")?.asJsonArray?.getOrNull(index)?.asString
+                        ?: throw IllegalArgumentException("组合并记录缺少源规则组名称，无法安全定位待删除规则。")
+                    sourceGroup.asJsonObject.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { sourceRule ->
+                        val fp = fingerprint(sourceRule)
+                        sourceGroupByFingerprint.getOrPut(fp) { mutableSetOf() }.add(sourceName)
+                    }
+                }
             }
-            val nextExcluded = JsonArray()
-            excludedRules.forEach { item ->
-                val matches = groupMatches(item) && item.asJsonObject.get("fingerprint")?.asString in ruleFingerprints
-                if (matches) removed++ else nextExcluded.add(item)
-            }
-            exclusions.add("excludedRules", nextExcluded)
-            exclusions.add("deletedRules", deletedRules)
 
-            // If a merged result is deleted, remove the merge operation and tombstone
-            // every original source fingerprint so those rules cannot reappear.
+            val targetDeletedFingerprints = ruleFingerprints.toMutableSet()
             val ruleOps = merges.get("ruleMerges")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
             val keptOps = JsonArray()
             ruleOps.forEach { item ->
-                if (!groupMatches(item)) {
-                    keptOps.add(item)
-                } else {
+                if (!groupMatches(item)) keptOps.add(item)
+                else {
                     val op = item.asJsonObject
                     val sources = op.get("sourceFingerprints")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
                     val mergedFp = op.get("mergedRule")?.let { fingerprint(it) }
@@ -124,27 +146,55 @@ internal object RuleManagementIntegrity {
                         (mergedFp != null && mergedFp in ruleFingerprints)
                     if (affected) {
                         removed++
-                        sources.forEach { source ->
-                            if (source.isJsonPrimitive) {
-                                val fp = source.asString
-                                val exists = deletedRules.any { appMatches(it) &&
-                                    it.asJsonObject.get("groupName")?.asString == groupName &&
-                                    it.asJsonObject.get("fingerprint")?.asString == fp }
-                                if (!exists) deletedRules.add(JsonObject().apply {
-                                    addProperty("appId", appId); addProperty("groupName", groupName); addProperty("fingerprint", fp)
-                                })
-                            }
-                        }
+                        sources.filter { it.isJsonPrimitive }.forEach { targetDeletedFingerprints.add(it.asString) }
                     } else keptOps.add(item)
                 }
             }
             merges.add("ruleMerges", keptOps)
-            filterArray(merges, "selectorRepairs") { item ->
-                !(groupMatches(item) && (
-                    item.asJsonObject.get("sourceFingerprint")?.asString in ruleFingerprints ||
-                    item.asJsonObject.get("repairedFingerprint")?.asString in ruleFingerprints
-                ))
+
+            val repairs = merges.get("selectorRepairs")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
+            val keptRepairs = JsonArray()
+            repairs.forEach { item ->
+                val op = item.takeIf { it.isJsonObject }?.asJsonObject
+                val affected = groupMatches(item) && (
+                    op?.get("sourceFingerprint")?.asString in ruleFingerprints ||
+                    op?.get("repairedFingerprint")?.asString in ruleFingerprints
+                )
+                if (affected) {
+                    removed++
+                    op?.get("sourceFingerprint")?.asString?.let { targetDeletedFingerprints.add(it) }
+                } else keptRepairs.add(item)
             }
+            merges.add("selectorRepairs", keptRepairs)
+
+            val nextExcluded = JsonArray()
+            excludedRules.forEach { item ->
+                val matches = groupMatches(item) && item.asJsonObject.get("fingerprint")?.asString in ruleFingerprints
+                if (matches) removed++ else nextExcluded.add(item)
+            }
+            exclusions.add("excludedRules", nextExcluded)
+
+            if (groupMerge == null) {
+                targetDeletedFingerprints.forEach { addDeletedRule(groupName, it, deletedRules) }
+            } else {
+                targetDeletedFingerprints.forEach { fp ->
+                    val sourceNames = sourceGroupByFingerprint[fp].orEmpty()
+                    if (sourceNames.isEmpty()) {
+                        throw IllegalArgumentException("无法将规则指纹 $fp 映射回组合并前的源规则组；请先撤销组合并，再删除该规则。")
+                    }
+                    sourceNames.forEach { sourceName -> addDeletedRule(sourceName, fp, deletedRules) }
+                }
+                val sourceGroups = groupMerge.get("sourceGroups").asJsonArray
+                sourceGroups.forEach { sourceGroup ->
+                    val sourceName = sourceGroup.asJsonObject.get("name")?.asString.orEmpty()
+                    val allFingerprints = sourceGroup.asJsonObject.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?.map { fingerprint(it) }.orEmpty()
+                    if (allFingerprints.isNotEmpty() && allFingerprints.all { it in targetDeletedFingerprints }) {
+                        throw IllegalArgumentException("删除后会清空组合并源规则组「$sourceName」，请先撤销规则组合并，再删除这些细分规则。")
+                    }
+                }
+            }
+            exclusions.add("deletedRules", deletedRules)
         }
 
         return Documents(
