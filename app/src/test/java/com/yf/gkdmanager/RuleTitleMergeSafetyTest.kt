@@ -24,10 +24,15 @@ class RuleTitleMergeSafetyTest {
         assertEquals(RuleTitleMergeVerdict.BLOCKED, RuleTitleMergeSafety.assess(target, listOf(target, other), "DemoActivity").verdict)
     }
 
-    @Test fun duplicateRuleKeyAcrossGroupsIsHardBlocked() {
+    @Test fun duplicateRuleKeyInUnrelatedGroupDoesNotBlockMerge() {
         val target = group("""{"key":1,"name":"G","rules":[{"key":1,"matches":"[text=A]"}]}""")
         val other = group("""{"key":2,"name":"Other","rules":[{"key":1,"matches":"[text=B]"}]}""")
-        assertEquals(RuleTitleMergeVerdict.BLOCKED, RuleTitleMergeSafety.assess(target, listOf(target, other), "DemoActivity").verdict)
+        assertEquals(RuleTitleMergeVerdict.SAFE, RuleTitleMergeSafety.assess(target, listOf(target, other), "DemoActivity").verdict)
+    }
+
+    @Test fun duplicateRuleKeyInsideTargetGroupIsHardBlocked() {
+        val target = group("""{"key":1,"name":"G","rules":[{"key":1,"matches":"[text=A]"},{"key":1,"matches":"[text=B]"}]}""")
+        assertEquals(RuleTitleMergeVerdict.BLOCKED, RuleTitleMergeSafety.assess(target, listOf(target), "DemoActivity").verdict)
     }
 
     @Test fun missingLegacyRuleKeyRequiresAiReview() {
