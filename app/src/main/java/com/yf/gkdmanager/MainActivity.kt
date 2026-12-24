@@ -388,6 +388,7 @@ private fun SnapshotManagerScreen() {
                     }
                     items(snap.nodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
+                        val focused = node.id == focusedNodeId
                         Card(
                             colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                             modifier = Modifier.fillMaxWidth().selectable(
@@ -398,23 +399,26 @@ private fun SnapshotManagerScreen() {
                                 }
                             )
                         ) {
-                            Column(Modifier.padding(12.dp)) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(checked = checked, onCheckedChange = null)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(node.displayName, fontWeight = FontWeight.SemiBold)
-                                        Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                     }
+                                    if (focused) Text("详情", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("ID：${node.viewId ?: "无"}", style = MaterialTheme.typography.bodySmall)
-                                if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
-                                if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
-                                Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
-                                Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
-                                val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
-                                Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
-                                Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
-                                    color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                Text("ID：${node.viewId ?: "无"} · 文本：${node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                if (focused) {
+                                    if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
+                                    if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
+                                    Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
+                                    Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
+                                    val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
+                                    Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
+                                    Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
+                                        color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
