@@ -26,7 +26,7 @@ object SubscriptionRuleValidator {
                     require(!rule.get("matches")?.asString.isNullOrBlank()) { "规则组 $name 的规则 $key 缺少 matches" }
                     val actionElement = rule.get("action")
                     require(actionElement == null || (actionElement.isJsonPrimitive && actionElement.asJsonPrimitive.isString && actionElement.asString.isNotBlank())) { "规则组 $name 的规则 $key action 类型错误" }
-                    if (action == "clickCenter" && rule.has("position")) {
+                    if (actionElement?.asString == "clickCenter" && rule.has("position")) {
                         val pos = rule.getAsJsonObject("position")
                         require(pos.has("x") && pos.has("y")) { "规则组 $name 的坐标规则缺少 position.x/y" }
                     }
