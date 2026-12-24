@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -38,6 +39,11 @@ internal fun SnapshotVisualPicker(
     selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks
 ) {
     val bitmap = snapshot.screenshot
+    val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
+    val currentSelectedNodeIds by rememberUpdatedState(selectedNodeIds)
+    val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
+    val currentOnFocusedNodeChange by rememberUpdatedState(onFocusedNodeChange)
+    val currentOnCoordinateChange by rememberUpdatedState(onCoordinateChange)
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 12f
@@ -67,30 +73,30 @@ internal fun SnapshotVisualPicker(
                     contentScale = ContentScale.FillBounds
                 )
                 Canvas(
-                    Modifier.fillMaxSize().pointerInput(snapshot, selectedNodeIds, coordinateMode) {
+                    Modifier.fillMaxSize().pointerInput(snapshot, coordinateMode) {
                         detectTapGestures { tap ->
                             val px = tap.x / size.width * bitmap.width
                             val py = tap.y / size.height * bitmap.height
                             if (coordinateMode) {
-                                onCoordinateChange(CoordinatePoint(
+                                currentOnCoordinateChange(CoordinatePoint(
                                     (px / bitmap.width).coerceIn(0f, 1f),
                                     (py / bitmap.height).coerceIn(0f, 1f)
                                 ))
                             } else {
-                                val hit = snapshot.nodes.filter { node ->
+                                val hit = drawableNodes.filter { node ->
                                     val b = node.bounds
                                     b != null && b.contains(px, py)
                                 }.minByOrNull { it.bounds?.area ?: Long.MAX_VALUE }
                                 if (hit != null) {
-                                    onFocusedNodeChange(hit.id)
-                                    onSelectionChange(if (hit.id in selectedNodeIds) selectedNodeIds - hit.id else selectedNodeIds + hit.id)
+                                    currentOnFocusedNodeChange(hit.id)
+                                    currentOnSelectionChange(if (hit.id in currentSelectedNodeIds) currentSelectedNodeIds - hit.id else currentSelectedNodeIds + hit.id)
                                 }
                             }
                         }
                     }
                 ) {
                     if (!coordinateMode) {
-                        snapshot.nodes.forEach { node ->
+                        drawableNodes.forEach { node ->
                             val selected = node.id in selectedNodeIds
                             val focused = node.id == focusedNodeId
                             if (veryDenseSnapshot && !selected && !focused) return@forEach
