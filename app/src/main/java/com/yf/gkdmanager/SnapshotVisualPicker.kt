@@ -56,8 +56,8 @@ internal fun SnapshotVisualPicker(
     val currentOnCoordinateChange by rememberUpdatedState(onCoordinateChange)
     val currentOnOcrTextRecognized by rememberUpdatedState(onOcrTextRecognized)
     val ocrRecognizer = remember { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
-    var ocrBounds by remember(snapshot) { mutableStateOf<android.graphics.Rect?>(null) }
-    var ocrStatus by remember(snapshot) { mutableStateOf("") }
+    var ocrBounds by remember(snapshot) { mutableStateOf<Rect?>(null) }
+    var ocrStatus by remember(snapshot) { mutableStateOf<String>("") }
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 12f
