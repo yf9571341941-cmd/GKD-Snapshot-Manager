@@ -230,7 +230,7 @@ private fun SnapshotManagerScreen() {
             }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
-                val anchor = selectedNodes.firstOrNull { it.clickable } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                 val anchorCheck = anchor.bestSelector(snap.allNodes)
                 if (anchorCheck.second != 1) {
@@ -293,7 +293,7 @@ private fun SnapshotManagerScreen() {
                 appendLine("本次准备暂存：${staged.size} 条规则")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
-                    val anchor = selectedNodes.firstOrNull { it.clickable } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                    val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                     val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
