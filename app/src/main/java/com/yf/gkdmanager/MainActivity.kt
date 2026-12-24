@@ -647,7 +647,7 @@ private fun SnapshotManagerScreen() {
                             },
                             enabled = arkEnabled && !arkBusy && selectedNodeIds.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (!arkEnabled) "AI 已关闭" else if (arkBusy) "AI 正在分析…" else "AI 分析已选节点的父子结构") }
+                        ) { Text(if (!arkEnabled) "AI 已关闭" else if (arkBusy) "AI 正在分析…" else "AI 分析已选节点及关联结构") }
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -706,7 +706,7 @@ private fun SnapshotManagerScreen() {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("火山方舟 AI 辅助", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("模型：Doubao-Seed-2.2-turbo（预置推理接入点）", style = MaterialTheme.typography.bodySmall)
-                            Text("本地解析始终优先。仅将你选中的节点及其父级结构发送给 AI 分析，不上传整份快照；AI 不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
+                            Text("本地解析始终优先。仅发送已选节点及相关祖先链、同级节点、子节点和必要的容器上下文，不上传整份快照；AI 不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Switch(
                                     checked = arkEnabled,
@@ -725,7 +725,7 @@ private fun SnapshotManagerScreen() {
                                 Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text("AI 总开关")
-                                    Text(if (arkEnabled) "开启：仅分析选中的歧义节点" else "关闭：完全不调用云端 AI", style = MaterialTheme.typography.bodySmall)
+                                    Text(if (arkEnabled) "开启：分析选中节点及关联结构" else "关闭：完全不调用云端 AI", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             OutlinedTextField(
