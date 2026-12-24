@@ -752,7 +752,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                         val duplicateIssues = report.issues.filter { it.key != null && it.message.contains("重复 Key") }
                                         if (duplicateIssues.isNotEmpty()) {
                                             Text("重复 Key：${duplicateIssues.size} 组", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                                            duplicateIssues.forEach { issue ->
+                                            duplicateIssues.take(30).forEach { issue ->
                                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                                     Column(Modifier.weight(1f)) {
                                                         Text(issue.location, fontWeight = FontWeight.Medium)
@@ -777,6 +777,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                                 }
                                             }
                                             Text("切换到对应应用后，可在细分规则列表中勾选要删除的规则，再使用“删除”生成预览并确认。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (duplicateIssues.size > 30) Text("另有 ${duplicateIssues.size - 30} 组重复 Key 未展开。", style = MaterialTheme.typography.labelSmall)
                                         }
                                         report.issues.filterNot { it.key != null && it.message.contains("重复 Key") }.take(30).forEach { issue ->
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
