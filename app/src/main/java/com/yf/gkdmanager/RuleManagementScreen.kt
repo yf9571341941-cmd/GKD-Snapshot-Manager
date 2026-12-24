@@ -89,6 +89,10 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
+    var healthReport by remember { mutableStateOf<RuleHealthReport?>(null) }
+    var healthAllApps by remember { mutableStateOf(true) }
+    var pendingHealthRepair by remember { mutableStateOf<String?>(null) }
+    var healthRepairSummary by remember { mutableStateOf("") }
 
     fun refresh(text: String, config: String, id: String, nameConfig: String = nameOverridesText) {
         val root = JsonParser.parseString(text).asJsonObject
@@ -285,6 +289,55 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 status = "已读取完整主订阅：${appList.size} 个可管理应用。当前应用 ${rules.size} 条规则。"
             } catch (t: Throwable) { error = t.message ?: "读取完整主订阅失败" }
             finally { busy = false }
+        }
+    }
+
+
+    fun runHealthCheck(allApps: Boolean) {
+        val text = source ?: run { error = "请先读取完整主订阅"; return }
+        try {
+            val report = RuleHealthChecker.inspect(text, if (allApps) null else appId)
+            healthReport = report
+            healthAllApps = allApps
+            status = (if (allApps) "全部应用体检完成" else "当前应用体检完成") +
+                "：检查 ${report.rulesChecked} 条规则，发现 ${report.issues.size} 项问题；${report.repairable} 项可安全修复。"
+        } catch (t: Throwable) {
+            error = t.message ?: "规则体检失败"
+        }
+    }
+
+    fun prepareHealthRepairs() {
+        val issues = healthReport?.issues?.filter {
+            it.repairable && !it.appId.isNullOrBlank() && !it.groupName.isNullOrBlank() &&
+                !it.fingerprint.isNullOrBlank() && !it.repairedFingerprint.isNullOrBlank()
+        }.orEmpty().distinctBy { listOf(it.appId, it.groupName, it.fingerprint) }
+        if (issues.isEmpty()) { error = "当前体检报告没有可自动修复的已知问题"; return }
+        try {
+            val cfg = JSONObject(mergeOpsText)
+            val operations = cfg.optJSONArray("selectorRepairs") ?: JSONArray()
+            var added = 0
+            issues.forEach { issue ->
+                val exists = (0 until operations.length()).any { i ->
+                    val old = operations.optJSONObject(i)
+                    old?.optString("appId") == issue.appId &&
+                        old.optString("groupName") == issue.groupName &&
+                        old.optString("sourceFingerprint") == issue.fingerprint
+                }
+                if (!exists) {
+                    operations.put(JSONObject()
+                        .put("appId", issue.appId)
+                        .put("groupName", issue.groupName)
+                        .put("sourceFingerprint", issue.fingerprint)
+                        .put("repairedFingerprint", issue.repairedFingerprint)
+                        .put("createdAt", Instant.now().toString()))
+                    added++
+                }
+            }
+            cfg.put("selectorRepairs", operations)
+            pendingHealthRepair = cfg.toString(2) + "\n"
+            healthRepairSummary = "将修复 ${issues.size} 条规则中的已知非法 bounds 选择器；新增修复记录 ${added} 条。提交前会按应用、规则组和规则指纹重新核对，源规则变化或无法唯一定位时构建会停止，不会改错规则。"
+        } catch (t: Throwable) {
+            error = t.message ?: "无法生成修复预览"
         }
     }
 
@@ -646,7 +699,24 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 dismissButton = { TextButton(onClick = { undoMergeConfirm = false }) { Text("取消") } }
             )
         }
-pending?.let {
+
+    pendingHealthRepair?.let { body ->
+        AlertDialog(
+            onDismissRequest = { pendingHealthRepair = null },
+            title = { Text("规则安全修复预览") },
+            text = { Text(healthRepairSummary + "\n\n只修复已确认不受支持的 [bounds=...] 选择器格式，不修改订阅 ID、version、checkUpdateUrl、规则 Key 或其他规则行为。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val content = pendingHealthRepair
+                    pendingHealthRepair = null
+                    if (content != null) saveMergeOperations(content, "修复已知非法 bounds 选择器")
+                }, enabled = !busy) { Text("确认提交修复") }
+            },
+            dismissButton = { TextButton(onClick = { pendingHealthRepair = null }) { Text("取消") } }
+        )
+    }
+
+    pending?.let {
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("变更预览") },
             text = { Text("${pendingInfo}\n\n写入管理变更记录。排除可恢复，永久删除持续生效；不会手动修改订阅 ID、version 或 checkUpdateUrl。") },
             confirmButton = { TextButton(onClick = { commit() }, enabled = !busy) { Text("确认提交") } },
@@ -658,6 +728,70 @@ pending?.let {
         OutlinedTextField(secret, { secret = it; onTokenChange(it) }, modifier = Modifier.fillMaxWidth(), label = { Text("GitHub Token") }, singleLine = true)
         Button(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "读取 / 提交中…" else "读取 / 刷新完整主订阅") }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        if (source != null) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("规则体检中心", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text("基于完整 dist 主订阅检查全部应用或当前应用：重复 Key、空/无效选择器、preKeys 引用和已知非法 bounds。静态检查不能替代 GKD 实机运行验证。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { tapFeedback(); runHealthCheck(false) }, enabled = !busy && appId.isNotBlank(), modifier = Modifier.weight(1f)) { Text("检查当前应用") }
+                        Button(onClick = { tapFeedback(); runHealthCheck(true) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("检查全部应用") }
+                    }
+                    healthReport?.let { report ->
+                        Text((if (healthAllApps) "全部应用" else "当前应用") + "：已检查 ${report.rulesChecked} 条 · 问题 ${report.issues.size} 项 · 可修复 ${report.repairable} 项", fontWeight = FontWeight.SemiBold)
+                        if (report.repairable > 0) {
+                            OutlinedButton(onClick = { tapFeedback(); prepareHealthRepairs() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("预览并修复 ${report.repairable} 项已知问题") }
+                        }
+                        val duplicateIssues = report.issues.filter { it.key != null && it.message.contains("重复 Key") }
+                        if (duplicateIssues.isNotEmpty()) {
+                            Text("重复 Key：${duplicateIssues.size} 组", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                            duplicateIssues.forEach { issue ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(issue.location, fontWeight = FontWeight.Medium)
+                                        Text(issue.message, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (issue.appId == appId) {
+                                        val duplicateRules = rules.filter { it.key == issue.key.toString() }
+                                        TextButton(onClick = {
+                                            tapFeedback()
+                                            selectedRuleIds = selectedRuleIds + duplicateRules.map { "${it.group}|${it.fingerprint}" }
+                                        }, enabled = !busy && duplicateRules.isNotEmpty()) { Text("选择处理") }
+                                    } else {
+                                        TextButton(onClick = {
+                                            tapFeedback()
+                                            issue.appId?.let { target ->
+                                                appId = target
+                                                source?.let { refresh(it, configText, target, nameOverridesText) }
+                                                selectedRuleIds = emptySet()
+                                            }
+                                        }, enabled = !busy && !issue.appId.isNullOrBlank()) { Text("切换应用") }
+                                    }
+                                }
+                            }
+                            Text("切换到对应应用后，可在细分规则列表中勾选要删除的规则，再使用“删除”生成预览并确认。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        report.issues.filterNot { it.key != null && it.message.contains("重复 Key") }.take(30).forEach { issue ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("[${issue.level}] ${issue.location}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    Text(issue.message, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (!issue.appId.isNullOrBlank() && issue.appId != appId) {
+                                    TextButton(onClick = {
+                                        appId = issue.appId
+                                        source?.let { refresh(it, configText, issue.appId, nameOverridesText) }
+                                    }, enabled = !busy) { Text("查看") }
+                                }
+                            }
+                        }
+                        if (report.issues.size > 30) Text("另有 ${report.issues.size - 30} 项问题未展开。", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
         if (excludedApps.isNotEmpty() || excludedGroups.isNotEmpty() || excludedRules.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -957,7 +1091,7 @@ pending?.let {
     }
 }
 
-private fun rmFingerprint(element: JsonElement): String {
+internal fun rmFingerprint(element: JsonElement): String {
     val behavior = if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
         JsonObject().apply { addProperty("matches", element.asString.trim()) }
     } else element.asJsonObject.deepCopy().apply {
