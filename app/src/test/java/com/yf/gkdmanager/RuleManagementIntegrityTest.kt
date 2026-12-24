@@ -30,7 +30,8 @@ class RuleManagementIntegrityTest {
         val names = """{"overrides":[{"appId":"demo.app","originalName":"G","newName":"G2"}]}"""
         val merges = """{"ruleMerges":[{"appId":"demo.app","groupName":"G"}],"groupMerges":[{"appId":"demo.app","sourceGroupNames":["G","H"],"targetName":"H"}],"selectorRepairs":[{"appId":"demo.app","groupName":"G"}]}"""
         val result = RuleManagementIntegrity.cleanup(exclusions, names, merges, "demo.app", "G")
-        assertTrue(RuleManagementIntegrity.validate(result.exclusions, result.nameOverrides, result.mergeOperations).valid)
+        val report = RuleManagementIntegrity.validate(result.exclusions, result.nameOverrides, result.mergeOperations)
+        assertTrue(report.errors.joinToString("\\n"), report.valid)
         assertTrue(result.exclusions.contains("\"groupName\":\"G\""))
         assertFalse(result.nameOverrides.contains("\"originalName\":\"G\""))
         assertFalse(result.mergeOperations.contains("\"groupName\":\"G\""))
