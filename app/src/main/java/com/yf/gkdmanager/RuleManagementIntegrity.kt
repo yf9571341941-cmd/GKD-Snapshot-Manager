@@ -196,8 +196,9 @@ internal object RuleManagementIntegrity {
             excludedRules.forEach { item ->
                 val itemGroup = item.takeIf { it.isJsonObject }?.asJsonObject?.get("groupName")?.asString
                 val itemFingerprint = item.takeIf { it.isJsonObject }?.asJsonObject?.get("fingerprint")?.asString
-                val selectedDisplayRule = groupMatches(item) && itemFingerprint in ruleFingerprints
-                val selectedSourceRule = itemFingerprint in targetDeletedFingerprints &&
+                val selectedDisplayRule = groupMatches(item) && itemFingerprint != null && itemFingerprint in ruleFingerprints
+                val selectedSourceRule = itemFingerprint != null && itemGroup != null &&
+                    itemFingerprint in targetDeletedFingerprints &&
                     itemGroup in sourceGroupByFingerprint[itemFingerprint].orEmpty()
                 if (selectedDisplayRule || selectedSourceRule) removed++ else nextExcluded.add(item)
             }
