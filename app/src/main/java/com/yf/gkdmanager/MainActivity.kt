@@ -377,7 +377,7 @@ private fun SnapshotManagerScreen() {
         error = null
         scope.launch {
             try {
-                validateSubscriptionForCommit(content)
+                SubscriptionRuleValidator.validate(content)
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
                 subscriptionText = content
                 contentSha = null
@@ -500,6 +500,31 @@ private fun SnapshotManagerScreen() {
                             }
                         }
                     }
+                    item {
+                        Card {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("文字关联规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("选择快照中的文字节点，自动向上寻找可点击父节点。生成预览会展示文字、父节点、边界、选择器和唯一性结果。规则管理页面排版不变。", style = MaterialTheme.typography.bodySmall)
+                                FilterChip(selected = textAssociationMode, onClick = { textAssociationMode = !textAssociationMode; selectedTextNodeIds = emptySet(); if (textAssociationMode) { coordinateMode = false; coordinatePoint = null; selectedNodeIds = emptySet() } }, label = { Text(if (textAssociationMode) "文字关联模式已开启" else "启用文字关联模式") })
+                                if (textAssociationMode) {
+                                    Text("已选择文字节点：${selectedTextNodeIds.size} 个", color = MaterialTheme.colorScheme.primary)
+                                    snap.allNodes.filter { !it.text.isNullOrBlank() || !it.desc.isNullOrBlank() }.forEach { node ->
+                                        val linked = TextLinkedRuleBuilder.build(snap, node)
+                                        val checked = node.id in selectedTextNodeIds
+                                        Row(Modifier.fillMaxWidth().selectable(selected = checked, onClick = { if (linked != null) selectedTextNodeIds = if (checked) selectedTextNodeIds - node.id else selectedTextNodeIds + node.id }), verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = checked, onCheckedChange = null, enabled = linked != null)
+                                            Column(Modifier.weight(1f)) {
+                                                Text(node.text?.takeIf { it.isNotBlank() } ?: node.desc.orEmpty(), maxLines = 2)
+                                                Text(if (linked == null) "没有唯一可点击父节点，禁止生成" else "关联父节点：${linked.clickParent.displayName} · 唯一", style = MaterialTheme.typography.labelSmall, color = if (linked == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                                                if (checked && linked != null) Text("预览：${linked.selector}", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        HorizontalDivider()
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 item {
                     Card {
@@ -595,10 +620,10 @@ private fun SnapshotManagerScreen() {
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && coordinateAnchor != null else selectedNodeIds.isNotEmpty()) &&
+                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && coordinateAnchor != null else if (textAssociationMode) selectedTextNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || groupNames.isNotEmpty()),
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
+                                ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (textAssociationMode) "生成文字关联规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
                             }
                         }
                     }
