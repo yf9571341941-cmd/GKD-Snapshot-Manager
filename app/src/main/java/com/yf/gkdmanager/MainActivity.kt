@@ -102,6 +102,7 @@ private fun SnapshotManagerScreen() {
     var textAssociationMode by remember { mutableStateOf(false) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
+    var screenshotOcrMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     val coordinateAnchor = remember(snapshot, coordinatePoint, coordinateMode) {
         if (coordinateMode && snapshot != null && coordinatePoint != null) findCoordinateAnchor(snapshot!!, coordinatePoint!!) else null
@@ -436,6 +437,25 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                     item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = screenshotOcrMode,
+                                onClick = {
+                                    screenshotOcrMode = !screenshotOcrMode
+                                    if (screenshotOcrMode) {
+                                        coordinateMode = false
+                                        coordinatePoint = null
+                                        textAssociationMode = true
+                                        selectedNodeIds = emptySet()
+                                        selectedTextNodeIds = emptySet()
+                                    }
+                                },
+                                label = { Text(if (screenshotOcrMode) "截图文字点选已开启" else "截图文字点选（OCR）") }
+                            )
+                            Text("点击截图中的文字自动识别并关联节点", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    item {
                         SnapshotVisualPicker(
                             snapshot = snap,
                             selectedNodeIds = selectedNodeIds,
@@ -446,7 +466,32 @@ private fun SnapshotManagerScreen() {
                             coordinatePoint = coordinatePoint,
                             onCoordinateChange = { coordinatePoint = it },
                             coordinateAnchorNodeId = coordinateAnchor?.node?.id,
-                            selectorChecks = snap.selectorChecks
+                            selectorChecks = snap.selectorChecks,
+                            screenshotOcrMode = screenshotOcrMode,
+                            onOcrTextRecognized = { recognized ->
+                                if (recognized.isNotBlank()) {
+                                    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), "")
+                                    val exact = snap.allNodes.filter { node ->
+                                        listOfNotNull(node.text, node.desc).any { normalize(it) == normalize(recognized) }
+                                    }
+                                    val usable = exact.filter { TextLinkedRuleBuilder.build(snap, it) != null }
+                                    if (usable.size == 1) {
+                                        selectedTextNodeIds = setOf(usable.single().id)
+                                        textAssociationMode = true
+                                        status = "OCR 已识别「$recognized」，并关联到快照节点 N${usable.single().id}。请检查规则预览。"
+                                        error = null
+                                    } else {
+                                        selectedTextNodeIds = emptySet()
+                                        status = if (exact.isEmpty()) {
+                                            "OCR 识别到「$recognized」，但快照无完全匹配的文字/描述节点；不能仅凭图片文字生成 GKD 文字选择器。"
+                                        } else {
+                                            "OCR 识别到「$recognized」，但匹配节点有歧义或没有唯一可点击父节点；为避免错误点击，禁止自动生成。"
+                                        }
+                                    }
+                                } else {
+                                    status = "没有识别到可用文字，请点击文字区域中央重试。"
+                                }
+                            }
                         )
                     }
                     item {
