@@ -7,6 +7,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.gson.*
@@ -32,11 +34,15 @@ private data class RMRule(val group: String, val displayGroup: String, val match
 private data class RMGroup(val name: String, val originalName: String, val count: Int, val raw: JsonObject)
 private data class RMExcludedGroup(val appId: String, val groupName: String)
 private data class RMExcludedRule(val appId: String, val groupName: String, val fingerprint: String)
+private data class RMRuleMergeCandidate(val groupName: String, val rules: List<RMRule>, val assessment: RMMergeAssessment)
+private data class RMGroupCleanupCandidate(val groups: List<RMGroup>, val reason: String, val assessment: RMMergeAssessment)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val hapticFeedback = LocalHapticFeedback.current
+    fun tapFeedback() { hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     // 避免每次输入都因父级 token 更新而重建输入状态，导致光标跳动和退格异常。
     var secret by remember { mutableStateOf(token) }
@@ -65,6 +71,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var rules by remember { mutableStateOf<List<RMRule>>(emptyList()) }
     var expanded by remember { mutableStateOf(false) }
     var appSearch by remember { mutableStateOf("") }
+    var groupSearch by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("读取完整主订阅后，可按应用管理规则。") }
@@ -73,6 +80,12 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var confirmGroup by remember { mutableStateOf<String?>(null) }
     var expandedGroup by remember { mutableStateOf<String?>(null) }
     var selectedRuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mergeCandidates by remember { mutableStateOf<List<RMRuleMergeCandidate>>(emptyList()) }
+    var mergeScanDone by remember { mutableStateOf(false) }
+    var groupCleanupCandidates by remember { mutableStateOf<List<RMGroupCleanupCandidate>>(emptyList()) }
+    var groupCleanupScanDone by remember { mutableStateOf(false) }
+    var duplicateRuleGroups by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var emptyGroupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var pending by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
@@ -388,6 +401,76 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         mergeAssessment = assessment; mergeKind = "细分规则合并"
     }
 
+    fun scanMergeCandidates() {
+        val found = mutableListOf<RMRuleMergeCandidate>()
+        var skipped = 0
+        rules.groupBy { it.group }.forEach { (groupName, groupRules) ->
+            val buckets = groupRules.filter { rule ->
+                val raw = rule.raw
+                raw.has("matches") && raw.get("matches").isJsonPrimitive &&
+                    raw.getAsJsonPrimitive("matches").isString &&
+                    listOf("anyMatches", "allMatches", "excludeMatches", "preKeys").none(raw::has)
+            }.groupBy { rule ->
+                rule.raw.deepCopy().apply {
+                    listOf("key", "name", "desc", "snapshotUrls", "excludeSnapshotUrls", "exampleUrls", "matches").forEach(::remove)
+                }.toString()
+            }
+            groupRules.forEach { rule ->
+                if (!rule.raw.has("matches") || !rule.raw.get("matches").isJsonPrimitive ||
+                    !rule.raw.getAsJsonPrimitive("matches").isString ||
+                    listOf("anyMatches", "allMatches", "excludeMatches", "preKeys").any(rule.raw::has)) skipped++
+            }
+            buckets.values.filter { it.size >= 2 }.forEach { bucket ->
+                val assessment = rmAssessRuleMerge(bucket.map { it.raw }, groupRules.map { it.raw })
+                if (assessment.compatible && assessment.mergedRule != null) {
+                    found += RMRuleMergeCandidate(groupName, bucket, assessment)
+                }
+            }
+        }
+        mergeCandidates = found
+        mergeScanDone = true
+        selectedRuleIds = emptySet()
+        status = if (found.isEmpty()) {
+            "检测完成：当前应用没有发现可安全合并的细分规则。跳过复杂选择器或存在风险的规则 $skipped 条。"
+        } else {
+            "检测完成：发现 ${found.size} 组可安全合并候选，涉及 ${found.sumOf { it.rules.size }} 条规则；另跳过复杂或不适用规则 $skipped 条。"
+        }
+    }
+
+    fun scanGroupCleanup() {
+        val found = mutableListOf<RMGroupCleanupCandidate>()
+        val duplicateCounts = mutableMapOf<String, Int>()
+        val empties = groups.filter { it.count == 0 }.map { it.name }
+        fun normalized(value: String): String = value.lowercase()
+            .replace(Regex("[\\s\\p{Punct}，。！？、；：（）【】《》·_-]+"), "")
+            .replace("规则组", "").replace("规则", "")
+        fun related(a: String, b: String): Boolean {
+            val x = normalized(a); val y = normalized(b)
+            if (x.isBlank() || y.isBlank()) return false
+            if (x == y || x.contains(y) || y.contains(x)) return true
+            val shorter = minOf(x.length, y.length)
+            if (shorter < 2) return false
+            val grams = x.windowed(2).toSet(); val other = y.windowed(2).toSet()
+            val overlap = grams.intersect(other).size
+            return overlap >= 2 && overlap.toFloat() / minOf(grams.size, other.size).coerceAtLeast(1) >= 0.6f
+        }
+        for (i in groups.indices) for (j in i + 1 until groups.size) {
+            val a = groups[i]; val b = groups[j]
+            val assessment = rmAssessGroupMerge(listOf(a.raw, b.raw), groups.map { it.raw })
+            if (assessment.compatible && assessment.reasons.any { it.contains("执行配置完全一致") } && related(a.name, b.name)) {
+                found += RMGroupCleanupCandidate(listOf(a, b), "名称相似，且执行配置完全一致", assessment)
+            }
+        }
+        rules.groupBy { it.group }.forEach { (name, items) ->
+            val duplicates = items.groupBy { it.fingerprint }.values.filter { it.size > 1 }.sumOf { it.size - 1 }
+            if (duplicates > 0) duplicateCounts[name] = duplicates
+        }
+        groupCleanupCandidates = found
+        duplicateRuleGroups = duplicateCounts
+        emptyGroupNames = empties
+        groupCleanupScanDone = true
+        status = "规则组整理扫描完成：${found.size} 组可安全合并候选，${duplicateCounts.values.sum()} 条疑似重复细分规则，${empties.size} 个空规则组。仅提供建议，不会自动删除或修改规则。"
+    }
     fun prepareUndoLatestMerge() {
         val cfg = JSONObject(mergeOpsText)
         val ruleOps = cfg.optJSONArray("ruleMerges") ?: JSONArray()
@@ -646,7 +729,91 @@ pending?.let {
                 }
             }
             if (groups.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("规则组整理", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("扫描名称相似且执行配置一致的规则组，并检查重复细分规则和空规则组。扫描只读，不会自动改动订阅。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = { tapFeedback(); scanGroupCleanup() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("扫描并整理规则组") }
+                        if (groupCleanupScanDone) {
+                            Text("可安全合并：${groupCleanupCandidates.size} 组", fontWeight = FontWeight.SemiBold)
+                            groupCleanupCandidates.forEachIndexed { index, candidate ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${index + 1}. ${candidate.groups.joinToString(" + ") { it.name }}", fontWeight = FontWeight.Medium)
+                                    Text(candidate.reason + "；共 ${candidate.groups.sumOf { it.count }} 条细分规则", style = MaterialTheme.typography.bodySmall)
+                                    Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                    TextButton(onClick = { tapFeedback(); prepareSelectedGroupMerge(candidate.groups) }, enabled = !busy) { Text("检查并合并这两个规则组") }
+                                }
+                                if (index < groupCleanupCandidates.lastIndex) HorizontalDivider()
+                            }
+                            Text("疑似重复细分规则：${duplicateRuleGroups.values.sum()} 条", fontWeight = FontWeight.SemiBold)
+                            duplicateRuleGroups.forEach { (name, count) -> Text("• $name：多出 $count 条相同规则指纹", style = MaterialTheme.typography.bodySmall) }
+                            Text("空规则组：${emptyGroupNames.size} 个", fontWeight = FontWeight.SemiBold)
+                            if (emptyGroupNames.isNotEmpty()) Text(emptyGroupNames.joinToString("、"), style = MaterialTheme.typography.bodySmall)
+                            Text("重复规则和空组目前只标记提示，不会自动删除；合并前仍会再次执行安全检查。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                val query = groupSearch.trim()
+                val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
+                    group.name.contains(query, ignoreCase = true) ||
+                        group.originalName.contains(query, ignoreCase = true) ||
+                        rules.any { rule ->
+                            rule.group == group.originalName &&
+                                (rule.matches.contains(query, ignoreCase = true) ||
+                                    rule.key.contains(query, ignoreCase = true) ||
+                                    rule.displayGroup.contains(query, ignoreCase = true) ||
+                                    rule.raw.toString().contains(query, ignoreCase = true))
+                        }
+                }
                 Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = { scanMergeCandidates() },
+                    enabled = !busy && rules.size >= 2,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("一键检测可合并规则") }
+                if (mergeScanDone) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("检测结果：${mergeCandidates.size} 组安全候选", fontWeight = FontWeight.SemiBold)
+                            if (mergeCandidates.isEmpty()) {
+                                Text("没有发现符合当前安全条件的候选。复杂 matches、anyMatches、allMatches、excludeMatches、preKeys 不会被自动推荐。", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                mergeCandidates.forEachIndexed { index, candidate ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${index + 1}. ${candidate.groupName} · ${candidate.rules.size} 条规则", fontWeight = FontWeight.Medium)
+                                        candidate.rules.forEach { rule ->
+                                            Text("• ${rule.matches}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                        TextButton(
+                                            onClick = {
+                                                selectedRuleIds = selectedRuleIds + candidate.rules.map { "${it.group}|${it.fingerprint}" }
+                                            },
+                                            enabled = !busy
+                                        ) { Text("选择这组规则") }
+                                    }
+                                    if (index < mergeCandidates.lastIndex) HorizontalDivider()
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = groupSearch,
+                    onValueChange = { groupSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("搜索规则组 / 规则关键词") },
+                    placeholder = { Text("输入规则名称、matches、Key 等关键词") },
+                    trailingIcon = {
+                        if (groupSearch.isNotEmpty()) TextButton(onClick = { groupSearch = "" }) { Text("清空") }
+                    }
+                )
+                Text(
+                    if (query.isBlank()) "共 " + groups.size + " 个规则组" else "找到 " + visibleGroups.size + " / " + groups.size + " 个规则组",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (selectedRuleIds.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -673,29 +840,73 @@ pending?.let {
                         }
                     }
                 }
-                groups.forEach { group ->
+                visibleGroups.forEach { group ->
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Checkbox(checked = group.originalName in selectedGroupIds, onCheckedChange = { checked ->
-                                    selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
-                                }, enabled = !busy)
-                                Column(Modifier.weight(1f)) {
-                                    Text(group.name, fontWeight = FontWeight.Medium)
-                                    Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Checkbox(
+                                    checked = group.originalName in selectedGroupIds,
+                                    onCheckedChange = { checked ->
+                                        tapFeedback()
+                                        selectedGroupIds = if (checked) selectedGroupIds + group.originalName else selectedGroupIds - group.originalName
+                                    },
+                                    enabled = !busy
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(group.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                    Text("${group.count} 条规则", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = {
+                                    tapFeedback()
                                     expandedGroup = if (expandedGroup == group.name) null else group.name
-                                }, enabled = !busy) { Text(if (expandedGroup == group.name) "收起规则" else "查看规则") }
-                                TextButton(onClick = { confirmGroup = group.originalName }, enabled = !busy) { Text("排除 / 删除") }
-                                TextButton(onClick = { renameGroup = group; renameText = group.name }, enabled = !busy) { Text("改名") }
+                                }, enabled = !busy) {
+                                    Text(if (expandedGroup == group.name) "收起" else "展开", maxLines = 1)
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { tapFeedback(); expandedGroup = if (expandedGroup == group.name) null else group.name },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("查看规则", maxLines = 1) }
+                                TextButton(
+                                    onClick = { tapFeedback(); confirmGroup = group.originalName },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1.25f)
+                                ) { Text("排除 / 删除", maxLines = 1) }
+                                TextButton(
+                                    onClick = { tapFeedback(); renameGroup = group; renameText = group.name },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(0.8f)
+                                ) { Text("改名", maxLines = 1) }
                             }
                             if (expandedGroup == group.name) {
-                                val groupRules = rules.filter { it.group == group.originalName }
-                                val groupIds = groupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
+                                val allGroupRules = rules.filter { it.group == group.originalName }
+                                val groupRules = if (query.isBlank()) allGroupRules else allGroupRules.filter { rule ->
+                                    rule.matches.contains(query, ignoreCase = true) ||
+                                        rule.key.contains(query, ignoreCase = true) ||
+                                        rule.displayGroup.contains(query, ignoreCase = true) ||
+                                        rule.raw.toString().contains(query, ignoreCase = true) ||
+                                        group.name.contains(query, ignoreCase = true) ||
+                                        group.originalName.contains(query, ignoreCase = true)
+                                }
+                                val groupIds = allGroupRules.map { "${it.group}|${it.fingerprint}" }.toSet()
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("组内细分规则（${groupRules.size} 条）", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        if (query.isBlank()) "组内细分规则（" + groupRules.size + " 条）"
+                                        else "匹配的细分规则（" + groupRules.size + " 条）",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                     TextButton(onClick = {
+                                        tapFeedback()
                                         selectedRuleIds = if (groupIds.all { it in selectedRuleIds }) selectedRuleIds - groupIds
                                             else selectedRuleIds + groupIds
                                     }, enabled = !busy) {
@@ -708,6 +919,7 @@ pending?.let {
                                         Checkbox(
                                             checked = "${rule.group}|${rule.fingerprint}" in selectedRuleIds,
                                             onCheckedChange = { checked ->
+                                                tapFeedback()
                                                 val id = "${rule.group}|${rule.fingerprint}"
                                                 selectedRuleIds = if (checked) selectedRuleIds + id else selectedRuleIds - id
                                             },
@@ -719,7 +931,7 @@ pending?.let {
                                             Text("指纹：${rule.fingerprint.take(16)}", style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        TextButton(onClick = { confirmRule = rule }, enabled = !busy) { Text("管理") }
+                                        TextButton(onClick = { tapFeedback(); confirmRule = rule }, enabled = !busy) { Text("管理") }
                                     }
                                 }
                             }
