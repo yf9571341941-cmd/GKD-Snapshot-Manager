@@ -98,6 +98,8 @@ private fun SnapshotManagerScreen() {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var selectedTextNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var textAssociationMode by remember { mutableStateOf(false) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
@@ -221,7 +223,9 @@ private fun SnapshotManagerScreen() {
     fun buildPreview() {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
-        if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
+        val selectedTextNodes = snap.allNodes.filter { it.id in selectedTextNodeIds }
+        if (!coordinateMode && !textAssociationMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
+        if (textAssociationMode && selectedTextNodes.isEmpty()) { error = "请先选择文字节点"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
         if (coordinateMode && coordinateAnchor == null) { error = "目标坐标附近没有找到可唯一匹配的无障碍节点。请调整截图点位，或切换到无障碍节点模式；为避免误触，不会自动选用远距离节点。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
