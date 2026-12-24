@@ -1,6 +1,7 @@
 package com.yf.gkdmanager
 
 import android.graphics.Paint
+import android.graphics.Rect
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 
 internal data class CoordinatePoint(val x: Float, val y: Float)
 
@@ -38,7 +42,9 @@ internal fun SnapshotVisualPicker(
     coordinatePoint: CoordinatePoint? = null,
     onCoordinateChange: (CoordinatePoint) -> Unit = {},
     coordinateAnchorNodeId: Int? = null,
-    selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks
+    selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks,
+    screenshotOcrMode: Boolean = false,
+    onOcrTextRecognized: (String) -> Unit = {}
 ) {
     val bitmap = snapshot.screenshot
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
@@ -46,6 +52,11 @@ internal fun SnapshotVisualPicker(
     val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
     val currentOnFocusedNodeChange by rememberUpdatedState(onFocusedNodeChange)
     val currentOnCoordinateChange by rememberUpdatedState(onCoordinateChange)
+    val currentOnOcrTextRecognized by rememberUpdatedState(onOcrTextRecognized)
+    val currentOcrMode by rememberUpdatedState(screenshotOcrMode)
+    val ocrRecognizer = remember { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
+    var ocrBounds by remember(snapshot) { mutableStateOf<android.graphics.Rect?>(null) }
+    var ocrStatus by remember(snapshot) { mutableStateOf("") }
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 12f
@@ -56,9 +67,9 @@ internal fun SnapshotVisualPicker(
     val denseSnapshot = snapshot.nodes.size > 160
     val veryDenseSnapshot = snapshot.nodes.size > 320
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(if (coordinateMode) "坐标点选" else "可视化控件选择", style = MaterialTheme.typography.titleLarge)
+        Text(if (coordinateMode) "坐标点选" else if (screenshotOcrMode) "截图文字识别" else "可视化控件选择", style = MaterialTheme.typography.titleLarge)
         Text(
-            if (coordinateMode) "点击截图中目标控件的实际位置。红色准星表示将要点击的位置；坐标会按屏幕宽高比例生成。" else "直接点击截图中要操作的控件。重叠节点优先命中面积更小的控件；再次点击可取消选择。",
+            if (coordinateMode) "点击截图中目标控件的实际位置。红色准星表示将要点击的位置；坐标会按屏幕宽高比例生成。" else if (screenshotOcrMode) "直接点击图片中的文字，设备端中文 OCR 会识别该文字，再尝试关联快照里的真实文字节点。" else "直接点击截图中要操作的控件。重叠节点优先命中面积更小的控件；再次点击可取消选择。",
             style = MaterialTheme.typography.bodySmall
         )
         if (bitmap == null) {
@@ -75,7 +86,7 @@ internal fun SnapshotVisualPicker(
                     contentScale = ContentScale.FillBounds
                 )
                 Canvas(
-                    Modifier.fillMaxSize().pointerInput(snapshot, coordinateMode) {
+                    Modifier.fillMaxSize().pointerInput(snapshot, coordinateMode, screenshotOcrMode) {
                         detectTapGestures { tap ->
                             val px = tap.x / size.width * bitmap.width
                             val py = tap.y / size.height * bitmap.height
@@ -97,7 +108,7 @@ internal fun SnapshotVisualPicker(
                         }
                     }
                 ) {
-                    if (!coordinateMode) {
+                    ocrBounds?.let { b ->\n                        val left = b.left.toFloat() / bitmap.width * size.width\n                        val top = b.top.toFloat() / bitmap.height * size.height\n                        val right = b.right.toFloat() / bitmap.width * size.width\n                        val bottom = b.bottom.toFloat() / bitmap.height * size.height\n                        drawRect(Color(0x55FF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)))\n                        drawRect(Color(0xFFFF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)), style = Stroke(4f))\n                    }\n                    if (!coordinateMode && !screenshotOcrMode) {
                         drawableNodes.forEach { node ->
                             val selected = node.id in selectedNodeIds
                             val focused = node.id == focusedNodeId
@@ -143,9 +154,9 @@ internal fun SnapshotVisualPicker(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("截图 ${bitmap.width} × ${bitmap.height}", style = MaterialTheme.typography.labelSmall)
                 Text("·", color = MaterialTheme.colorScheme.outline)
-                Text(if (coordinateMode) if (coordinateAnchorNodeId != null) "自动锚点：N$coordinateAnchorNodeId" else "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+                Text(if (coordinateMode) if (coordinateAnchorNodeId != null) "自动锚点：N$coordinateAnchorNodeId" else "点击截图设置坐标" else if (screenshotOcrMode) "点击图片中的文字进行识别" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
-            if (coordinateMode && coordinatePoint != null) {
+            if (screenshotOcrMode && ocrStatus.isNotBlank()) {\n                Text(ocrStatus, color = if (ocrStatus.startsWith("识别到")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)\n            }\n            if (coordinateMode && coordinatePoint != null) {
                 Text(
                     "选中位置：X ${(coordinatePoint.x * 10000f).toInt() / 100f}% · Y ${(coordinatePoint.y * 10000f).toInt() / 100f}%",
                     color = MaterialTheme.colorScheme.primary,
@@ -154,7 +165,7 @@ internal fun SnapshotVisualPicker(
             }
         }
 
-        if (!coordinateMode) {
+        if (!coordinateMode && !screenshotOcrMode) {
             val selected = snapshot.nodes.filter { it.id in selectedNodeIds }
             if (selected.isNotEmpty()) {
                 Card {
