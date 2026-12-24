@@ -75,17 +75,26 @@ internal object RuleTitleMergeSafety {
         if (allGroups.any { it !== group && it.get("name")?.asString != name && integer(it.get("key")) == groupKey }) {
             return blocked("目标标题组 key 与同应用其他标题组冲突。")
         }
-        if (group.get("enable")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && !it.asBoolean } == true) {
-            return blocked("目标标题组当前处于禁用状态。")
+        val enable = group.get("enable")
+        if (enable != null && !enable.isJsonNull) {
+            if (!enable.isJsonPrimitive || !enable.asJsonPrimitive.isBoolean) return blocked("目标标题组 enable 字段格式异常。")
+            if (!enable.asBoolean) return blocked("目标标题组当前处于禁用状态。")
         }
+
+        val uncertainty = mutableListOf<String>()
         val rulesElement = group.get("rules")
-        if (rulesElement == null || rulesElement.isJsonNull) return needsAi("目标标题组缺少 rules 数组，需要进一步确认结构。")
-        if (!rulesElement.isJsonArray) return blocked("目标标题组的 rules 不是数组。")
+        val missingRules = rulesElement == null || rulesElement.isJsonNull
+        if (missingRules) uncertainty += "目标标题组缺少 rules 数组，需要进一步确认结构。"
+        else if (!rulesElement!!.isJsonArray) return blocked("目标标题组的 rules 不是数组。")
+        val existing = if (rulesElement?.isJsonArray == true) rulesElement.asJsonArray else JsonArray()
+
         val keys = mutableListOf<Int>()
         var missingKey = false
         allGroups.forEach { appGroup ->
             val appRules = appGroup.get("rules")
-            if (appRules != null && !appRules.isJsonNull && !appRules.isJsonArray) return blocked("同一应用存在结构异常的 rules 字段。")
+            if (appRules != null && !appRules.isJsonNull && !appRules.isJsonArray) {
+                return blocked("同一应用存在结构异常的 rules 字段。")
+            }
             appRules?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
                 if (!element.isJsonObject) return blocked("同一应用存在非对象规则。")
                 val keyElement = element.asJsonObject.get("key")
@@ -94,8 +103,8 @@ internal object RuleTitleMergeSafety {
             }
         }
         if (keys.size != keys.distinct().size) return blocked("同一应用已有重复 rule key，禁止继续合并。")
-        val existing = rulesElement.asJsonArray
         if (existing.any { !it.isJsonObject }) return blocked("目标标题组包含非对象规则。")
+
         val activity = group.get("activityIds")
         if (activity != null && !activity.isJsonNull) {
             val allowed = when {
@@ -106,9 +115,13 @@ internal object RuleTitleMergeSafety {
                 }
                 else -> return blocked("目标组 activityIds 格式异常。")
             }.filter { it.isNotBlank() }.toSet()
-            if (activityId.isBlank()) return needsAi("快照未提供 Activity，无法确认目标组的 Activity 限制。")
-            if (allowed.isNotEmpty() && activityId !in allowed) return blocked("目标组限制在其他 Activity；合并会改变已有规则的适用范围。")
+            if (activityId.isBlank()) uncertainty += "快照未提供 Activity，无法确认目标组的 Activity 限制。"
+            else if (allowed.isNotEmpty() && activityId !in allowed) {
+                return blocked("目标组限制在其他 Activity；合并会改变已有规则的适用范围。")
+            }
+            if (allowed.size > 1) uncertainty += "目标组覆盖多个 Activity，新规则会继承整个组的 Activity 范围。"
         }
+
         incomingRules.forEach { incoming ->
             val matches = incoming.get("matches")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
             if (matches.isNullOrBlank()) return blocked("待添加规则缺少有效 matches。")
@@ -121,9 +134,14 @@ internal object RuleTitleMergeSafety {
             }
             if (duplicate) return blocked("目标标题组已存在相同 matches 与 action 的规则。")
         }
-        if (existing.size() == 0) return needsAi("目标标题组目前没有规则，需要确认是否为有效的可合并组。")
-        if (missingKey) return needsAi("同一应用存在缺少 rule key 的旧规则，需要确认追加规则不会破坏兼容性。")
-        return RuleTitleMergeAssessment(RuleTitleMergeVerdict.SAFE, listOf("组 key、规则结构、应用内 rule key 唯一性和 Activity 适用范围均通过本地检查。"))
+
+        if (existing.size() == 0) uncertainty += "目标标题组目前没有规则，需要确认是否为有效的可合并组。"
+        if (missingKey) uncertainty += "同一应用存在缺少 rule key 的旧规则，需要确认追加规则不会破坏兼容性。"
+        return if (uncertainty.isNotEmpty()) {
+            RuleTitleMergeAssessment(RuleTitleMergeVerdict.NEEDS_AI, uncertainty.distinct())
+        } else {
+            RuleTitleMergeAssessment(RuleTitleMergeVerdict.SAFE, listOf("组 key、规则结构、应用内 rule key 唯一性和 Activity 适用范围均通过本地检查。"))
+        }
     }
 
     fun parseAiDecision(response: String): Pair<String, List<String>> = runCatching {

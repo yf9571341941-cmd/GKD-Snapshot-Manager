@@ -35,6 +35,12 @@ class RuleTitleMergeSafetyTest {
         assertEquals(RuleTitleMergeVerdict.NEEDS_AI, RuleTitleMergeSafety.assess(target, listOf(target), "DemoActivity").verdict)
     }
 
+    @Test fun hardActivityMismatchIsNotHiddenByMissingRules() {
+        val target = group("""{"key":1,"name":"G","activityIds":["OldActivity"]}""")
+        val result = RuleTitleMergeSafety.assess(target, listOf(target), "NewActivity")
+        assertEquals(RuleTitleMergeVerdict.BLOCKED, result.verdict)
+    }
+
     @Test fun duplicateIncomingRuleIsBlocked() {
         val target = group("""{"key":1,"name":"G","rules":[{"key":1,"matches":"[text=A]","action":"click"}]}""")
         val incoming = group("""{"matches":"[text=A]","action":"click"}""")
