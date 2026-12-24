@@ -17,10 +17,10 @@ internal object ArkResponsesClient {
     private const val MAX_PROMPT_CHARS = 48_000
     @Volatile private var quotaBlocked = false
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(110, TimeUnit.SECONDS)
         .build()
 
     data class Result(val text: String, val quotaExhausted: Boolean = false)
