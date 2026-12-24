@@ -126,16 +126,21 @@ internal object SnapshotStructureNormalizer {
                 warnings += "节点 ${node.id} 的父节点 ${node.parentId} 未能映射。"
             }
         }
-        var cycleCount = 0
+        val cycleNodeIds = mutableSetOf<Int>()
         normalizedNodes.forEach { start ->
-            val seen = mutableSetOf<Int>()
+            val chain = linkedSetOf<Int>()
             var cursor: SnapshotNode? = start
             while (cursor?.parentId != null) {
-                if (!seen.add(cursor.id)) { cycleCount++; break }
+                if (!chain.add(cursor.id)) { cycleNodeIds += chain; break }
                 cursor = byId[cursor.parentId]
             }
         }
-        if (cycleCount > 0) warnings += "检测到 ${cycleCount} 条可能存在循环的父子层级链；这些层级不应被用于自动推断点击祖先。"
+        if (cycleNodeIds.isNotEmpty()) {
+            warnings += "检测到循环父子层级，已断开相关节点的父引用，避免错误推断点击祖先。"
+        }
+        val safeNodes = normalizedNodes.map { node ->
+            if (node.id in cycleNodeIds) node.copy(parentId = null) else node
+        }
 
         val appInfo = root.getAsJsonObject("appInfo") ?: root.getAsJsonObject("app")
         val packageName = firstString(root, listOf("appId", "packageName", "package", "applicationId"))
@@ -151,7 +156,7 @@ internal object SnapshotStructureNormalizer {
             appName = appName.ifBlank { packageName },
             activityId = firstString(root, listOf("activityId", "activity", "currentActivity")) ?: "",
             snapshotId = firstString(root, listOf("snapshotId", "id", "uuid")),
-            nodes = normalizedNodes,
+            nodes = safeNodes,
             warnings = warnings.distinct()
         )
     }
