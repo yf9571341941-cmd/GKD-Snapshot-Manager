@@ -41,6 +41,7 @@ internal fun SnapshotVisualPicker(
 ) {
     val bitmap = snapshot.screenshot
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
+    val allDrawableNodes = remember(snapshot) { snapshot.allNodes.filter { it.bounds != null } }
     val currentSelectedNodeIds by rememberUpdatedState(selectedNodeIds)
     val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
     val currentOnFocusedNodeChange by rememberUpdatedState(onFocusedNodeChange)
@@ -120,7 +121,7 @@ internal fun SnapshotVisualPicker(
                         }
                     } else {
                         selectedNodeIds.forEach { selectedId ->
-                            drawableNodes.firstOrNull { it.id == selectedId }?.bounds?.let { b ->
+                            allDrawableNodes.firstOrNull { it.id == selectedId }?.bounds?.let { b ->
                                 val left = b.left.toFloat() / bitmap.width * size.width
                                 val top = b.top.toFloat() / bitmap.height * size.height
                                 val right = b.right.toFloat() / bitmap.width * size.width
@@ -131,7 +132,7 @@ internal fun SnapshotVisualPicker(
                             }
                         }
                         focusedNodeId?.let { focusedId ->
-                            drawableNodes.firstOrNull { it.id == focusedId }?.bounds?.let { b ->
+                            allDrawableNodes.firstOrNull { it.id == focusedId }?.bounds?.let { b ->
                                 val left = b.left.toFloat() / bitmap.width * size.width
                                 val top = b.top.toFloat() / bitmap.height * size.height
                                 val right = b.right.toFloat() / bitmap.width * size.width
