@@ -90,6 +90,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var pending by remember { mutableStateOf<String?>(null) }
     // 与永久删除操作一起提交的改名配置清理内容；普通排除/恢复不触碰改名记录。
     var pendingNameOverrides by remember { mutableStateOf<String?>(null) }
+    var pendingMergeOperations by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
     var healthReport by remember { mutableStateOf<RuleHealthReport?>(null) }
@@ -258,31 +259,30 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
 
     fun prepareChangeGroup(groupName: String, permanent: Boolean) {
         try {
-            val cfg = JSONObject(configText)
-            val field = if (permanent) "deletedGroups" else "excludedGroups"
-            val a = cfg.optJSONArray(field) ?: JSONArray()
-            val exists = (0 until a.length()).any { i ->
-                val x = a.optJSONObject(i)
-                x?.optString("appId") == appId && x.optString("groupName") == groupName
-            }
-            if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", groupName))
-            cfg.put(field, a)
             if (permanent) {
-                val names = JSONObject(nameOverridesText)
-                val oldOverrides = names.optJSONArray("overrides") ?: JSONArray()
-                val keptOverrides = JSONArray()
-                for (i in 0 until oldOverrides.length()) {
-                    val item = oldOverrides.optJSONObject(i) ?: continue
-                    if (!(item.optString("appId") == appId &&
-                        item.optString("originalName") == groupName)) keptOverrides.put(item)
+                val docs = RuleManagementIntegrity.cleanup(
+                    configText, nameOverridesText, mergeOpsText, appId, groupName
+                )
+                pending = docs.exclusions + "\n"
+                pendingNameOverrides = if (JsonParser.parseString(docs.nameOverrides).toString() !=
+                    JsonParser.parseString(nameOverridesText).toString()) docs.nameOverrides + "\n" else null
+                pendingMergeOperations = if (JsonParser.parseString(docs.mergeOperations).toString() !=
+                    JsonParser.parseString(mergeOpsText).toString()) docs.mergeOperations + "\n" else null
+                pendingInfo = "永久删除规则组：$groupName（$appId）；同步清理改名、合并和选择器修复引用，共清理 ${docs.removedReferences} 条关联记录。"
+            } else {
+                val cfg = JSONObject(configText)
+                val a = cfg.optJSONArray("excludedGroups") ?: JSONArray()
+                val exists = (0 until a.length()).any { i ->
+                    val x = a.optJSONObject(i)
+                    x?.optString("appId") == appId && x.optString("groupName") == groupName
                 }
-                if (keptOverrides.length() != oldOverrides.length()) {
-                    names.put("overrides", keptOverrides)
-                    pendingNameOverrides = names.toString(2) + "\n"
-                } else pendingNameOverrides = null
-            } else pendingNameOverrides = null
-            pendingInfo = (if (permanent) "永久删除规则组：" else "排除规则组：") + "$groupName（$appId）"
-            pending = cfg.toString(2) + "\n"
+                if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", groupName))
+                cfg.put("excludedGroups", a)
+                pending = cfg.toString(2) + "\n"
+                pendingNameOverrides = null
+                pendingMergeOperations = null
+                pendingInfo = "排除规则组：$groupName（$appId）；保留改名和合并记录，之后可以恢复。"
+            }
         } catch (t: Throwable) { error = t.message ?: "无法生成规则组变更预览" }
     }
 
@@ -371,66 +371,91 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
 
     fun prepareChange(rule: RMRule?, permanent: Boolean) {
         try {
+            if (permanent) {
+                val docs = if (rule == null) {
+                    RuleManagementIntegrity.cleanup(configText, nameOverridesText, mergeOpsText, appId)
+                } else {
+                    RuleManagementIntegrity.cleanup(
+                        configText, nameOverridesText, mergeOpsText, appId, rule.group, setOf(rule.fingerprint)
+                    )
+                }
+                pending = docs.exclusions + "\n"
+                pendingNameOverrides = if (JsonParser.parseString(docs.nameOverrides).toString() !=
+                    JsonParser.parseString(nameOverridesText).toString()) docs.nameOverrides + "\n" else null
+                pendingMergeOperations = if (JsonParser.parseString(docs.mergeOperations).toString() !=
+                    JsonParser.parseString(mergeOpsText).toString()) docs.mergeOperations + "\n" else null
+                pendingInfo = if (rule == null) {
+                    "永久删除应用：${appList.firstOrNull { it.second == appId }?.first ?: appId}（$appId）及其全部规则；同步清理改名、合并和修复记录，共清理 ${docs.removedReferences} 条关联记录。"
+                } else {
+                    "永久删除规则：「${rule.group}」\n${rule.matches}；同步清理相关合并/修复记录，共清理 ${docs.removedReferences} 条关联记录。"
+                }
+                return
+            }
             val cfg = JSONObject(configText)
             if (rule == null) {
-                val field = if (permanent) "deletedApps" else "excludedApps"
-                val a = cfg.optJSONArray(field) ?: JSONArray()
+                val a = cfg.optJSONArray("excludedApps") ?: JSONArray()
                 if ((0 until a.length()).none { a.optString(it) == appId }) a.put(appId)
-                cfg.put(field, a)
-                if (permanent) {
-                    val names = JSONObject(nameOverridesText)
-                    val oldOverrides = names.optJSONArray("overrides") ?: JSONArray()
-                    val keptOverrides = JSONArray()
-                    for (i in 0 until oldOverrides.length()) {
-                        val item = oldOverrides.optJSONObject(i) ?: continue
-                        if (item.optString("appId") != appId) keptOverrides.put(item)
-                    }
-                    if (keptOverrides.length() != oldOverrides.length()) {
-                        names.put("overrides", keptOverrides)
-                        pendingNameOverrides = names.toString(2) + "\n"
-                    } else pendingNameOverrides = null
-                } else pendingNameOverrides = null
-                pendingInfo = (if (permanent) "永久删除应用：" else "排除应用：") +
-                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
+                cfg.put("excludedApps", a)
+                pendingInfo = "排除应用：${appList.firstOrNull { it.second == appId }?.first ?: appId}（$appId）及其全部规则。"
             } else {
-                val field = if (permanent) "deletedRules" else "excludedRules"
-                val a = cfg.optJSONArray(field) ?: JSONArray()
+                val a = cfg.optJSONArray("excludedRules") ?: JSONArray()
                 val exists = (0 until a.length()).any { i ->
                     val x = a.optJSONObject(i)
                     x?.optString("appId") == appId && x.optString("groupName") == rule.group && x.optString("fingerprint") == rule.fingerprint
                 }
                 if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", rule.group).put("fingerprint", rule.fingerprint))
-                cfg.put(field, a)
-                pendingInfo = (if (permanent) "永久删除规则：" else "排除规则：") + "「${rule.group}」\n${rule.matches}"
+                cfg.put("excludedRules", a)
+                pendingInfo = "排除规则：「${rule.group}」\n${rule.matches}"
             }
             pending = cfg.toString(2) + "\n"
+            pendingNameOverrides = null
+            pendingMergeOperations = null
         } catch (t: Throwable) { error = t.message ?: "无法生成变更预览" }
     }
+
     fun prepareChangeMany(items: List<RMRule>, permanent: Boolean) {
         if (items.isEmpty()) { error = "请先选择规则"; return }
         try {
-            val cfg = JSONObject(configText)
-            val field = if (permanent) "deletedRules" else "excludedRules"
-            val a = cfg.optJSONArray(field) ?: JSONArray()
-            var added = 0
-            items.forEach { rule ->
-                val exists = (0 until a.length()).any { i ->
-                    val x = a.optJSONObject(i)
-                    x?.optString("appId") == appId && x.optString("groupName") == rule.group &&
-                        x.optString("fingerprint") == rule.fingerprint
+            if (permanent) {
+                var exclusions = configText
+                var names = nameOverridesText
+                var merges = mergeOpsText
+                items.groupBy { it.group }.forEach { (group, groupRules) ->
+                    val docs = RuleManagementIntegrity.cleanup(
+                        exclusions, names, merges, appId, group, groupRules.map { it.fingerprint }.toSet()
+                    )
+                    exclusions = docs.exclusions
+                    names = docs.nameOverrides
+                    merges = docs.mergeOperations
                 }
-                if (!exists) {
-                    a.put(JSONObject().put("appId", appId).put("groupName", rule.group)
-                        .put("fingerprint", rule.fingerprint))
-                    added++
+                pending = exclusions + "\n"
+                pendingNameOverrides = if (JsonParser.parseString(names).toString() !=
+                    JsonParser.parseString(nameOverridesText).toString()) names + "\n" else null
+                pendingMergeOperations = if (JsonParser.parseString(merges).toString() !=
+                    JsonParser.parseString(mergeOpsText).toString()) merges + "\n" else null
+                pendingInfo = "永久删除所选细分规则：${items.size} 条；已同步检查并清理受影响的合并与修复引用。"
+            } else {
+                val cfg = JSONObject(configText)
+                val a = cfg.optJSONArray("excludedRules") ?: JSONArray()
+                var added = 0
+                items.forEach { rule ->
+                    val exists = (0 until a.length()).any { i ->
+                        val x = a.optJSONObject(i)
+                        x?.optString("appId") == appId && x.optString("groupName") == rule.group &&
+                            x.optString("fingerprint") == rule.fingerprint
+                    }
+                    if (!exists) {
+                        a.put(JSONObject().put("appId", appId).put("groupName", rule.group)
+                            .put("fingerprint", rule.fingerprint))
+                        added++
+                    }
                 }
+                cfg.put("excludedRules", a)
+                pending = cfg.toString(2) + "\n"
+                pendingNameOverrides = null
+                pendingMergeOperations = null
+                pendingInfo = "排除所选规则：${items.size} 条（新增记录 $added 条）；保留合并记录，之后可以恢复。"
             }
-            cfg.put(field, a)
-            pendingInfo = (if (permanent) "永久删除所选规则" else "排除所选规则") +
-                "：${items.size} 条（新增记录 ${added} 条）\n" +
-                items.take(8).joinToString("\n") { "• ${it.group} · ${it.matches.take(100)}" } +
-                if (items.size > 8) "\n……另有 ${items.size - 8} 条" else ""
-            pending = cfg.toString(2) + "\n"
             selectedRuleIds = emptySet()
         } catch (t: Throwable) { error = t.message ?: "无法生成批量规则变更预览" }
     }
@@ -440,33 +465,42 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         busy = true; error = null
         scope.launch {
             try {
-                val namesBody = pendingNameOverrides
-                if (namesBody != null) {
-                    val latestNames = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
-                    if (latestNames.second != nameOverridesSha) {
-                        throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作；本次删除尚未提交。")
-                    }
-                    val namesResult = withContext(Dispatchers.IO) {
-                        RMApi.writeNameConfig(secret.trim(), namesBody, nameOverridesSha, "cascade cleanup after permanent deletion")
-                    }
-                    nameOverridesText = namesBody
-                    nameOverridesSha = namesResult.second
+                val namesBody = pendingNameOverrides ?: nameOverridesText
+                val mergesBody = pendingMergeOperations ?: mergeOpsText
+                val integrity = RuleManagementIntegrity.validate(body, namesBody, mergesBody)
+                if (!integrity.valid) {
+                    throw IllegalStateException("提交前配置完整性检查未通过：\n" + integrity.errors.joinToString("\n") { "• $it" })
                 }
-                val latest = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
-                if (latest.second != configSha) throw IllegalStateException("管理配置已被其他操作更新，请重新读取后再操作。")
-                val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
-                configText = body; configSha = result.second; pending = null; pendingNameOverrides = null
+                val result = withContext(Dispatchers.IO) {
+                    RMApi.writeManagementBundle(
+                        secret.trim(), body, namesBody, mergesBody,
+                        configSha, nameOverridesSha, mergeOpsSha, pendingInfo
+                    )
+                }
+                configText = body
+                nameOverridesText = namesBody
+                mergeOpsText = mergesBody
+                configSha = result.configSha
+                nameOverridesSha = result.nameSha
+                mergeOpsSha = result.mergeSha
+                pending = null
+                pendingNameOverrides = null
+                pendingMergeOperations = null
                 source?.let { refreshAppLists(it, configText) }
                 if (appId !in appList.map { it.second }) {
                     appId = appList.firstOrNull()?.second.orEmpty()
                     rules = emptyList()
                 }
                 if (appId.isNotBlank()) refresh(source ?: "", configText, appId, nameOverridesText)
-                status = "管理设置已保存，正在重新生成完整主订阅。"
+                status = "管理配置已通过完整性检查，并以单个 Git 提交原子保存；正在重新生成完整主订阅。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "管理配置已提交，正在等待 GitHub Actions…")
-                launch { SubscriptionBuildMonitor.watch(result.first, secret.trim()) { buildProgress = it } }
-            } catch (t: Throwable) { error = t.message ?: "提交失败" }
-            finally { busy = false }
+                launch { SubscriptionBuildMonitor.watch(result.commitSha, secret.trim()) { buildProgress = it } }
+            } catch (t: Throwable) {
+                error = t.message ?: "提交失败"
+                if (error.orEmpty().contains("非快进") || error.orEmpty().contains("reference update failed")) {
+                    error = "检测到仓库同时发生了其他更新，本次未覆盖对方修改。请重新读取主订阅后再提交。"
+                }
+            } finally { busy = false }
         }
     }
 
@@ -1233,6 +1267,89 @@ private object RMApi {
             return json.getJSONObject("commit").getString("sha") to json.getJSONObject("content").getString("sha")
         }
     }
+    data class ManagementBundleResult(
+        val commitSha: String,
+        val configSha: String,
+        val nameSha: String,
+        val mergeSha: String
+    )
+
+    fun writeManagementBundle(
+        token: String,
+        exclusions: String,
+        names: String,
+        merges: String,
+        expectedExclusionsSha: String?,
+        expectedNamesSha: String?,
+        expectedMergesSha: String?,
+        info: String
+    ): ManagementBundleResult {
+        val latestExclusions = readConfig(token)
+        val latestNames = readNameConfig(token)
+        val latestMerges = readMergeConfig(token)
+        if (latestExclusions.second != expectedExclusionsSha ||
+            latestNames.second != expectedNamesSha ||
+            latestMerges.second != expectedMergesSha) {
+            error("管理配置已被其他操作更新，请重新读取后再提交；本次未写入任何文件。")
+        }
+
+        fun api(url: String, method: String = "GET", payload: JSONObject? = null): JSONObject {
+            val builder = Request.Builder().url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", "Bearer ${token.trim()}")
+            when (method) {
+                "POST" -> builder.post((payload ?: JSONObject()).toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                "PATCH" -> builder.patch((payload ?: JSONObject()).toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                else -> builder.get()
+            }
+            rmHttp.newCall(builder.build()).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("GitHub 原子提交失败 HTTP ${response.code}: ${msg(text)}")
+                return JSONObject(text)
+            }
+        }
+        val baseRef = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/ref/heads/main")
+        val parentSha = baseRef.getJSONObject("object").getString("sha")
+        val parent = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/commits/$parentSha")
+        val baseTree = parent.getJSONObject("tree").getString("sha")
+
+        fun blob(content: String): String = api(
+            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/blobs",
+            "POST", JSONObject().put("content", content).put("encoding", "utf-8")
+        ).getString("sha")
+
+        val treeEntries = JSONArray()
+            .put(JSONObject().put("path", "management/exclusions.json").put("mode", "100644").put("type", "blob").put("sha", blob(exclusions)))
+            .put(JSONObject().put("path", "management/group-name-overrides.json").put("mode", "100644").put("type", "blob").put("sha", blob(names)))
+            .put(JSONObject().put("path", "management/merge-operations.json").put("mode", "100644").put("type", "blob").put("sha", blob(merges)))
+        val treeSha = api(
+            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/trees",
+            "POST", JSONObject().put("base_tree", baseTree).put("tree", treeEntries)
+        ).getString("sha")
+        val commitSha = api(
+            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/commits",
+            "POST", JSONObject().put("message", "chore: rule manager - $info").put("tree", treeSha)
+                .put("parents", JSONArray().put(parentSha))
+        ).getString("sha")
+        api(
+            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/refs/heads/main",
+            "PATCH", JSONObject().put("sha", commitSha).put("force", false)
+        )
+        return ManagementBundleResult(
+            commitSha,
+            blobSha(exclusions), blobSha(names), blobSha(merges)
+        )
+    }
+
+    private fun blobSha(content: String): String {
+        // GitHub's Git Blob SHA-1 is computed over the canonical blob header and UTF-8 bytes.
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        val header = "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-1").digest(header + bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     fun readConfig(token: String): Pair<String, String?> {
         val req = Request.Builder().url(RM_API).header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer $token").get().build()
