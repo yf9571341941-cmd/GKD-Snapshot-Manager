@@ -125,6 +125,59 @@ internal object ArkResponsesClient {
         return request(apiKey, prompt)
     }
 
+    /** AI reviews only semantic/uncertain merge conditions; local hard failures always block. */
+    fun auditRuleTitleMerge(
+        apiKey: String,
+        packageName: String,
+        activityId: String,
+        targetGroup: JsonObject,
+        appGroups: List<JsonObject>,
+        incomingRules: List<JsonObject>
+    ): Result {
+        val groupSummary = JsonArray().also { array ->
+            appGroups.take(160).forEach { group ->
+                array.add(JsonObject().apply {
+                    add("key", group.get("key")?.deepCopy())
+                    add("name", group.get("name")?.deepCopy())
+                    add("activityIds", group.get("activityIds")?.deepCopy())
+                    add("rules", JsonArray().also { rules ->
+                        group.getAsJsonArray("rules")?.take(80)?.forEach { rule ->
+                            if (rule.isJsonObject) {
+                                val item = rule.asJsonObject
+                                rules.add(JsonObject().apply {
+                                    add("key", item.get("key")?.deepCopy())
+                                    add("matches", item.get("matches")?.deepCopy())
+                                    add("anyMatches", item.get("anyMatches")?.deepCopy())
+                                    add("action", item.get("action")?.deepCopy())
+                                })
+                            }
+                        }
+                    })
+                })
+            }
+        }
+        val incoming = JsonArray().also { array -> incomingRules.take(80).forEach { array.add(it.deepCopy()) } }
+        val payload = JsonObject().apply {
+            addProperty("packageName", packageName)
+            addProperty("currentActivity", activityId)
+            add("targetGroup", targetGroup.deepCopy())
+            add("appGroupsSummary", groupSummary)
+            add("incomingRules", incoming)
+        }
+        val prompt = """
+            你是 GKD 订阅规则合并安全审核助手。判断能否在不改变目标标题组已有规则行为的前提下，向该组追加新规则。
+            只评估语义兼容性与本地无法确定的结构，不得建议修改或放宽现有组级配置。
+            必须重点检查 Activity 限制是否会改变已有规则适用范围、组级 enable/执行配置、已有规则与待添加规则是否重复、是否存在不一致的组配置。
+            如果 currentActivity 为空且目标组存在 activityIds，或无法确认追加后旧规则行为保持不变，必须返回 UNCERTAIN 或 UNSAFE，不得猜测。
+            本地程序会独立执行硬性校验；你无权覆盖任何 key 冲突、结构错误、Activity 不兼容或重复规则硬错误。
+            只输出一个合法 JSON 对象：{"decision":"SAFE|UNSAFE|UNCERTAIN","reasons":["简短原因"]}。
+            只有完全确认安全时才允许 SAFE；不要输出 Markdown。
+            数据：
+            $payload
+        """.trimIndent()
+        return request(apiKey, prompt)
+    }
+
     private fun request(apiKey: String, prompt: String): Result {
         require(apiKey.isNotBlank()) { "请先填写火山方舟 API Key" }
         check(!quotaBlocked) { "火山方舟额度已触发保护，本次运行期间已暂停云端请求；请检查额度后重新启动 App。" }
