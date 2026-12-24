@@ -7,12 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuleHealthTest {
-    private val source = """{"apps":[{"id":"demo.app","groups":[{"rules":[{"key":1,"matches":"[bounds=\"10,20,300,400\"]"}]}]}]}"""
+    private val source = """{"apps":[{"id":"demo.app","groups":[{"name":"第一组","rules":[{"key":1,"matches":"[bounds=\"10,20,300,400\"]"}]}]}]}"""
 
     @Test
     fun detectsBoundsSelectorAndMarksItRepairable() {
         val report = RuleHealthChecker.inspect(source)
-
         assertEquals(1, report.rulesChecked)
         assertEquals(1, report.repairable)
         assertTrue(report.issues.any { it.message.contains("[bounds=...]") && it.repairable })
@@ -21,7 +20,6 @@ class RuleHealthTest {
     @Test
     fun repairsBoundsSelectorWithoutBreakingJson() {
         val repaired = RuleHealthChecker.repairKnownBounds(source)
-
         JsonParser.parseString(repaired)
         assertTrue(repaired.contains("[left=10][top=20][right=300][bottom=400]"))
         assertFalse(repaired.contains("[bounds="))
@@ -30,20 +28,34 @@ class RuleHealthTest {
 
     @Test
     fun leavesSourceUnchangedWhenBoundsSelectorIsAbsent() {
-        val clean = """{"apps":[{"id":"demo.app","groups":[{"rules":[{"key":1,"matches":"[text=确定]"}]}]}]}"""
-
+        val clean = """{"apps":[{"id":"demo.app","groups":[{"name":"第一组","rules":[{"key":1,"matches":"[text=确定]"}]}]}]}"""
         assertEquals(clean, RuleHealthChecker.repairKnownBounds(clean))
         assertEquals(0, RuleHealthChecker.inspect(clean).repairable)
     }
 
     @Test
-    fun detectsDuplicateKeysAcrossGroupsAndFiltersOneApp() {
-        val data = """{"apps":[{"id":"demo.one","groups":[{"name":"第一组","rules":[{"key":7,"matches":"[text=一]"}]},{"name":"第二组","rules":[{"key":7,"matches":"[text=二]"}]}]},{"id":"demo.two","groups":[{"name":"第三组","rules":[{"key":9,"matches":"[text=三]"}]}]}]}"""
-        val all = RuleHealthChecker.inspect(data)
-        assertTrue(all.issues.any { it.appId == "demo.one" && it.key == 7 && it.message.contains("重复 Key") })
-        val one = RuleHealthChecker.inspect(data, "demo.two")
-        assertEquals(1, one.rulesChecked)
-        assertFalse(one.issues.any { it.message.contains("重复 Key") })
+    fun allowsSameRuleKeyInDifferentGroups() {
+        val data = """{"apps":[{"id":"demo.one","groups":[{"name":"第一组","rules":[{"key":0,"matches":"[text=一]"}]},{"name":"第二组","rules":[{"key":0,"matches":"[text=二]"}]}]}]}"""
+        val report = RuleHealthChecker.inspect(data)
+        assertEquals(2, report.rulesChecked)
+        assertFalse(report.issues.any { it.message.contains("重复 Key") })
+    }
+
+    @Test
+    fun detectsDuplicateKeysOnlyInsideSameGroup() {
+        val data = """{"apps":[{"id":"demo.one","groups":[{"name":"第一组","rules":[{"key":7,"matches":"[text=一]"},{"key":7,"matches":"[text=二]"}]},{"name":"第二组","rules":[{"key":7,"matches":"[text=三]"}]}]}]}"""
+        val report = RuleHealthChecker.inspect(data)
+        val duplicate = report.issues.single { it.message.contains("重复 Key") }
+        assertEquals("第一组", duplicate.groupName)
+        assertEquals(7, duplicate.key)
+        assertTrue(duplicate.message.contains("2 条规则"))
+    }
+
+    @Test
+    fun validatesPreKeysWithinCurrentGroupOnly() {
+        val data = """{"apps":[{"id":"demo.one","groups":[{"name":"第一组","rules":[{"key":1,"matches":"[text=一]"}]},{"name":"第二组","rules":[{"key":2,"preKeys":[1],"matches":"[text=二]"}]}]}]}"""
+        val report = RuleHealthChecker.inspect(data)
+        assertTrue(report.issues.any { it.groupName == "第二组" && it.message.contains("preKeys") })
     }
 
     @Test
