@@ -29,12 +29,12 @@ data class SnapshotNode(
     fun selectorCandidates(): List<String> {
         val type = className.substringAfterLast('.').ifBlank { "View" }
         val result = linkedSetOf<String>()
-        // Keep a class-only fallback for nodes without text, description or resource ID.
-        result += "@$type"
         // Prefer stable semantic attributes over screen coordinates.
         viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
         desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
         text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
+        // Last-resort class-only selector for sparse nodes.
+        result += "@$type"
         if (clickable) {
             result += "@$type[clickable=true]"
             result += "@$type[clickable=true][visibleToUser=$visible][longClickable=$longClickable]"
@@ -74,15 +74,15 @@ data class SnapshotNode(
             for (childCandidate in childCandidates) {
                 val relation = if (parentId == parent.id) ">" else ">n"
                 val path = "$parentCandidate $relation \${childCandidate.removePrefix("@")}"
-                val count = nodes.count { candidateChild ->
-                    if (!candidateChild.matchesCandidate(childCandidate)) return@count false
+                val count = nodes.sumOf { candidateChild ->
+                    if (!candidateChild.matchesCandidate(childCandidate)) return@sumOf 0
                     var ancestor = candidateChild.parentId?.let { nodeById[it] }
-                    var found = false
+                    var matches = 0
                     while (ancestor != null) {
-                        if (ancestor.matchesCandidate(parentCandidate)) { found = true; break }
+                        if (ancestor.matchesCandidate(parentCandidate)) matches++
                         ancestor = ancestor.parentId?.let { nodeById[it] }
                     }
-                    found
+                    matches
                 }
                 candidates += path to count
             }
