@@ -74,21 +74,24 @@ data class SnapshotNode(
             for (childCandidate in childCandidates) {
                 val relation = if (parentId == parent.id) ">" else ">n"
                 val path = "$parentCandidate $relation ${childCandidate.removePrefix("@")}"
-                val count = nodes.sumOf { candidateChild ->
-                    if (!candidateChild.matchesCandidate(childCandidate)) return@sumOf 0
-                    var ancestor = candidateChild.parentId?.let { nodeById[it] }
-                    if (relation == ">") {
-                        if (ancestor?.matchesCandidate(parentCandidate) == true) 1 else 0
+                val count = nodes.count { candidateChild ->
+                    if (!candidateChild.matchesCandidate(childCandidate)) {
+                        false
                     } else {
-                        var matches = false
-                        while (ancestor != null) {
-                            if (ancestor.matchesCandidate(parentCandidate)) {
-                                matches = true
-                                break
+                        var ancestor = candidateChild.parentId?.let { nodeById[it] }
+                        if (relation == ">") {
+                            ancestor?.matchesCandidate(parentCandidate) == true
+                        } else {
+                            var matches = false
+                            while (ancestor != null) {
+                                if (ancestor.matchesCandidate(parentCandidate)) {
+                                    matches = true
+                                    break
+                                }
+                                ancestor = ancestor.parentId?.let { nodeById[it] }
                             }
-                            ancestor = ancestor.parentId?.let { nodeById[it] }
+                            matches
                         }
-                        if (matches) 1 else 0
                     }
                 }
                 candidates += path to count
