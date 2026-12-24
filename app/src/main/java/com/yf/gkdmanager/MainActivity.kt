@@ -220,7 +220,7 @@ private fun SnapshotManagerScreen() {
                     if (node.clickable) selectorChecks[node]?.second != 1
                     else {
                         val parent = clickableParentOf(node)
-                        parent == null || parent.bestSelector(snap.allNodes).second != 1 || selectorChecks[node]?.second != 1
+                        parent == null || node.bestSelectorWithClickableAncestor(parent, snap.allNodes).second != 1
                     }
                 }
                 if (invalid.isNotEmpty()) {
@@ -252,7 +252,7 @@ private fun SnapshotManagerScreen() {
             } else selectedNodes.map { node ->
                 val childSelector = selectorChecks[node]?.first ?: node.bestSelector(snap.allNodes).first
                 val parent = if (node.clickable) null else clickableParentOf(node)
-                val matches = if (parent == null) childSelector else "${parent.bestSelector(snap.allNodes).first} > ${childSelector.removePrefix("@")}"
+                val matches = if (parent == null) childSelector else node.bestSelectorWithClickableAncestor(parent, snap.allNodes).first
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
                     val g = ge.asJsonObject; val activity = g.get("activityIds")
                     val activityMatches = snap.activityId.isBlank() || activity == null || activity.isJsonNull ||
@@ -570,11 +570,14 @@ private fun SnapshotManagerScreen() {
                                             }
                                             parent
                                         }
-                                        focusedNodeId = target?.id ?: hit.id
-                                        selectedNodeIds = setOf(focusedNodeId!!)
+                                        val selectedTarget = target ?: hit
+                                        focusedNodeId = selectedTarget.id
+                                        selectedNodeIds = setOf(selectedTarget.id)
+                                        status = if (target != null && target.id != hit.id) "已自动勾选 N${target.id}（由子节点 N${hit.id} 关联到可点击父节点）。" else "已自动勾选 N${hit.id}。"
                                     } else {
                                         focusedNodeId = null
                                         selectedNodeIds = emptySet()
+                                        status = "该位置没有命中带 bounds 的无障碍节点，请调整点击位置。"
                                     }
                                 }
                             },
