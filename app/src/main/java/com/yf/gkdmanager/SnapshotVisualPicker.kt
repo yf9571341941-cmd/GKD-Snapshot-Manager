@@ -119,6 +119,17 @@ internal fun SnapshotVisualPicker(
                             }
                         }
                     } else {
+                        selectedNodeIds.forEach { selectedId ->
+                            drawableNodes.firstOrNull { it.id == selectedId }?.bounds?.let { b ->
+                                val left = b.left.toFloat() / bitmap.width * size.width
+                                val top = b.top.toFloat() / bitmap.height * size.height
+                                val right = b.right.toFloat() / bitmap.width * size.width
+                                val bottom = b.bottom.toFloat() / bitmap.height * size.height
+                                val rect = Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f))
+                                drawRect(Color(0x5530BFAF), Offset(left, top), rect)
+                                drawRect(Color(0xFF00A99D), Offset(left, top), rect, style = Stroke(4f))
+                            }
+                        }
                         focusedNodeId?.let { focusedId ->
                             drawableNodes.firstOrNull { it.id == focusedId }?.bounds?.let { b ->
                                 val left = b.left.toFloat() / bitmap.width * size.width
@@ -145,7 +156,10 @@ internal fun SnapshotVisualPicker(
                 Text(if (coordinateMode) "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
             if (coordinateMode && focusedNodeId != null) {
-                Text("自动命中节点：N$focusedNodeId（橙色高亮）", color = Color(0xFFFF9800), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = focusedNodeId in selectedNodeIds, onCheckedChange = null)
+                    Text("已自动勾选节点：N$focusedNodeId（橙色高亮）", color = Color(0xFFFF9800), style = MaterialTheme.typography.labelMedium)
+                }
             }
             if (coordinateMode && coordinatePoint != null) {
                 Text(
