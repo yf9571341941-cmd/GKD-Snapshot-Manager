@@ -197,7 +197,7 @@ object SnapshotParser {
                     else if (isJson && parsedRoot == null) {
                         parsedRoot = runCatching { JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject }
                             .getOrNull()?.takeIf { candidate ->
-                                runCatching { SnapshotStructureNormalizer.normalize(candidate) }.isSuccess
+                                runCatching { SnapshotStructureNormalizer.normalize(candidate).packageName.isNotBlank() }.getOrDefault(false)
                             }
                     }
                     if (screenshotBytes != null && parsedRoot != null) break
