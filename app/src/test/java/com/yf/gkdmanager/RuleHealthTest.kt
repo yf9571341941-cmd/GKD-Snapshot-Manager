@@ -35,4 +35,24 @@ class RuleHealthTest {
         assertEquals(clean, RuleHealthChecker.repairKnownBounds(clean))
         assertEquals(0, RuleHealthChecker.inspect(clean).repairable)
     }
+
+    @Test
+    fun detectsDuplicateKeysAcrossGroupsAndFiltersOneApp() {
+        val data = """{"apps":[{"id":"demo.one","groups":[{"name":"第一组","rules":[{"key":7,"matches":"[text=一]"}]},{"name":"第二组","rules":[{"key":7,"matches":"[text=二]"}]}]},{"id":"demo.two","groups":[{"name":"第三组","rules":[{"key":9,"matches":"[text=三]"}]}]}]}"""
+        val all = RuleHealthChecker.inspect(data)
+        assertTrue(all.issues.any { it.appId == "demo.one" && it.key == 7 && it.message.contains("重复 Key") })
+        val one = RuleHealthChecker.inspect(data, "demo.two")
+        assertEquals(1, one.rulesChecked)
+        assertFalse(one.issues.any { it.message.contains("重复 Key") })
+    }
+
+    @Test
+    fun repairIssueContainsGuardFingerprints() {
+        val report = RuleHealthChecker.inspect(source)
+        val issue = report.issues.first { it.repairable }
+        assertEquals("demo.app", issue.appId)
+        assertTrue(!issue.fingerprint.isNullOrBlank())
+        assertTrue(!issue.repairedFingerprint.isNullOrBlank())
+        assertTrue(issue.fingerprint != issue.repairedFingerprint)
+    }
 }

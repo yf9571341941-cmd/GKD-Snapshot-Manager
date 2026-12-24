@@ -75,7 +75,6 @@ private fun SnapshotManagerScreen() {
     var preview by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
-    var healthReport by remember { mutableStateOf<RuleHealthReport?>(null) }
     var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
     var showManager by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -89,7 +88,10 @@ private fun SnapshotManagerScreen() {
             scope.launch {
                 try {
                     val parsed = withContext(Dispatchers.IO) {
-                        SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip")
+                        SnapshotParser.parse(context, uri, uri.lastPathSegment ?: "snapshot.zip").also {
+                            // 预热选择器匹配统计，避免首次滚动/点选时在主线程执行全量计算。
+                            it.selectorChecks
+                        }
                     }
                     snapshot = parsed
                     // 不再自动勾选第一个 View，避免误把弹窗背景当成目标控件。
@@ -117,7 +119,6 @@ private fun SnapshotManagerScreen() {
             try {
                 val loaded = withContext(Dispatchers.IO) { GitHubFiles.read(secret) }
                 subscriptionText = loaded.first
-                healthReport = null
                 contentSha = loaded.second
                 // GKD 展示的是 dist 完整整合订阅；custom 文件只包含用户自定义规则。
                 // 先读取 dist 作为已有标题目录，再合并 custom 中尚未发布的标题。
@@ -171,24 +172,6 @@ private fun SnapshotManagerScreen() {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
         }
-    }
-
-    fun runRuleHealthCheck() {
-        val source = subscriptionText ?: run { error = "请先读取主订阅 custom 文件"; return }
-        try {
-            val report = RuleHealthChecker.inspect(source)
-            healthReport = report
-            status = "规则体检完成：检查 ${report.rulesChecked} 条规则，发现 ${report.issues.size} 项问题；${report.repairable} 项可安全修复。"
-        } catch (t: Throwable) { error = t.message ?: "规则体检失败" }
-    }
-
-    fun prepareSafeRuleRepair() {
-        val source = subscriptionText ?: run { error = "请先读取主订阅 custom 文件"; return }
-        val repaired = RuleHealthChecker.repairKnownBounds(source)
-        if (repaired == source) { error = "没有发现可自动修复的确定性问题"; return }
-        pendingText = repaired
-        preview = "规则安全修复预览\n\n${RuleHealthChecker.diffSummary(source, repaired)}\n\n只修复已确认不受支持的 bounds 选择器格式；不修改订阅 ID、version、checkUpdateUrl、规则 Key 或其他规则字段。请确认后提交。"
-        status = "已生成安全修复预览，尚未写入 GitHub。"
     }
 
     fun buildPreview() {
@@ -408,6 +391,7 @@ private fun SnapshotManagerScreen() {
                     }
                     items(snap.nodes, key = { it.id }) { node ->
                         val checked = node.id in selectedNodeIds
+                        val focused = node.id == focusedNodeId
                         Card(
                             colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                             modifier = Modifier.fillMaxWidth().selectable(
@@ -418,23 +402,26 @@ private fun SnapshotManagerScreen() {
                                 }
                             )
                         ) {
-                            Column(Modifier.padding(12.dp)) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(checked = checked, onCheckedChange = null)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(node.displayName, fontWeight = FontWeight.SemiBold)
-                                        Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("${node.className} · node ${node.id}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                     }
+                                    if (focused) Text("详情", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("ID：${node.viewId ?: "无"}", style = MaterialTheme.typography.bodySmall)
-                                if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
-                                if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
-                                Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
-                                Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
-                                val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
-                                Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
-                                Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
-                                    color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                Text("ID：${node.viewId ?: "无"} · 文本：${node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"}", style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                if (focused) {
+                                    if (!node.desc.isNullOrBlank()) Text("描述：${node.desc}", style = MaterialTheme.typography.bodySmall)
+                                    if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
+                                    Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
+                                    Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
+                                    val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
+                                    Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
+                                    Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
+                                        color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
@@ -487,26 +474,6 @@ private fun SnapshotManagerScreen() {
                     }
                 }
                 if (subscriptionText != null) {
-                    item {
-                        Card {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("规则体检中心", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text("检查 custom 自定义规则的基础结构、空选择器、重复 Key、preKeys 引用和已知非法 bounds 写法。静态体检不能代替 GKD 实机运行验证。", style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { runRuleHealthCheck() }, enabled = !busy) { Text("一键检查规则") }
-                                    Button(onClick = { prepareSafeRuleRepair() }, enabled = !busy && (healthReport?.repairable ?: 0) > 0) { Text("预览安全修复") }
-                                }
-                                healthReport?.let { report ->
-                                    Text("已检查 ${report.rulesChecked} 条规则 · 发现 ${report.issues.size} 项问题 · 可安全修复 ${report.repairable} 项")
-                                    report.issues.take(30).forEach { issue ->
-                                        Text("• [${issue.level}] ${issue.location}：${issue.message}", style = MaterialTheme.typography.bodySmall,
-                                            color = if (issue.level == "错误") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary)
-                                    }
-                                    if (report.issues.size > 30) Text("另有 ${report.issues.size - 30} 项，报告已汇总。", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
                     item {
                         Card {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
