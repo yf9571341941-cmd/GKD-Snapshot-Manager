@@ -58,7 +58,39 @@ data class SnapshotNode(
 
     fun toSelector(): String = selectorCandidates().firstOrNull() ?: "@View[clickable=true]"
 
-    private fun matchesCandidate(selector: String): Boolean {
+    /**
+     * Use the selected text node together with its clickable ancestor.
+     * Uniqueness is evaluated on the complete relationship path, not on
+     * the parent and child selectors independently.
+     */
+    fun bestSelectorWithClickableAncestor(parent: SnapshotNode, nodes: List<SnapshotNode>): Pair<String, Int> {
+        val parentCandidates = parent.selectorCandidates()
+        val childCandidates = selectorCandidates()
+        val nodeById = nodes.associateBy { it.id }
+        val candidates = mutableListOf<Pair<String, Int>>()
+        for (parentCandidate in parentCandidates) {
+            for (childCandidate in childCandidates) {
+                val relation = if (parentId == parent.id) ">" else ">n"
+                val path = "$parentCandidate $relation \${childCandidate.removePrefix("@")}"
+                val count = nodes.count { candidateChild ->
+                    if (!candidateChild.matchesCandidate(childCandidate)) return@count false
+                    var ancestor = candidateChild.parentId?.let { nodeById[it] }
+                    var found = false
+                    while (ancestor != null) {
+                        if (ancestor.matchesCandidate(parentCandidate)) { found = true; break }
+                        ancestor = ancestor.parentId?.let { nodeById[it] }
+                    }
+                    found
+                }
+                candidates += path to count
+            }
+        }
+        return candidates.firstOrNull { it.second == 1 }
+            ?: candidates.minByOrNull { it.second }
+            ?: ("\${parent.toSelector()} >n \${toSelector().removePrefix("@")}" to 0)
+    }
+
+    internal fun matchesCandidate(selector: String): Boolean {
         val type = selector.substringAfter('@').substringBefore('[')
         if (className.substringAfterLast('.') != type) return false
         fun value(key: String): String? = Regex("""\[$key="((?:\\.|[^"])*)"\]""")
