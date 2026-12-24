@@ -67,7 +67,9 @@ private fun SnapshotManagerScreen() {
     var arkBusy by remember { mutableStateOf(false) }
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
-    var arkAutoAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var arkEnabled by remember {
+        mutableStateOf(context.getSharedPreferences("ark_settings", Context.MODE_PRIVATE).getBoolean("enabled", true))
+    }
     var mode by remember { mutableStateOf("new") }
     var newTitle by remember { mutableStateOf("") }
     var existingTitle by remember { mutableStateOf("") }
@@ -230,10 +232,8 @@ private fun SnapshotManagerScreen() {
                     }
                 }
                 if (invalid.isNotEmpty()) {
-                    val autoKey = "${snap.packageName}:" + invalid.map { it.id }.sorted().joinToString(",")
                     val savedKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
-                    if (savedKey.isNotBlank() && autoKey !in arkAutoAttempted) {
-                        arkAutoAttempted = arkAutoAttempted + autoKey
+                    if (arkEnabled && savedKey.isNotBlank()) {
                         arkBusy = true
                         arkAnalysis = "本地无法唯一定位，正在调用火山方舟分析节点层级…"
                         scope.launch {
@@ -704,7 +704,28 @@ private fun SnapshotManagerScreen() {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("火山方舟 AI 辅助", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("模型：Doubao-Seed-2.2-turbo（预置推理接入点）", style = MaterialTheme.typography.bodySmall)
-                            Text("本地解析始终优先。AI 只分析快照中已有的节点层级，不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
+                            Text("本地解析始终优先。仅将你选中的节点及其父级结构发送给 AI 分析，不上传整份快照；AI 不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = arkEnabled,
+                                    onCheckedChange = { enabled ->
+                                        arkEnabled = enabled
+                                        context.getSharedPreferences("ark_settings", Context.MODE_PRIVATE)
+                                            .edit().putBoolean("enabled", enabled).apply()
+                                        if (!enabled) {
+                                            arkAnalysis = null
+                                            arkStatus = "AI 已关闭；所有识别仅使用本地解析。"
+                                        } else {
+                                            arkStatus = "AI 已开启；本地无法可靠定位时才调用方舟。"
+                                        }
+                                    }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text("AI 总开关")
+                                    Text(if (arkEnabled) "开启：仅分析选中的歧义节点" else "关闭：完全不调用云端 AI", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                             OutlinedTextField(
                                 value = arkApiKey,
                                 onValueChange = { arkApiKey = it },
@@ -755,9 +776,9 @@ private fun SnapshotManagerScreen() {
                                         }
                                     }
                                 },
-                                enabled = !arkBusy,
+                                enabled = arkEnabled && !arkBusy,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text(if (arkBusy) "正在连接…" else "测试连接并保存") }
+                            ) { Text(if (!arkEnabled) "AI 已关闭" else if (arkBusy) "正在连接…" else "测试连接并保存") }
                             Text(arkStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             Text("接口：火山方舟 Responses API · 额度受限时不自动切换其他服务。", style = MaterialTheme.typography.labelSmall)
                         }
