@@ -872,45 +872,46 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             }
         }
         if (groups.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("规则组整理", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Text("扫描名称相似且执行配置一致的规则组，并检查重复细分规则和空规则组。扫描只读，不会自动改动订阅。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onClick = { tapFeedback(); scanGroupCleanup() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("扫描并整理规则组") }
-                        if (groupCleanupScanDone) {
-                            Text("可安全合并：${groupCleanupCandidates.size} 组", fontWeight = FontWeight.SemiBold)
-                            groupCleanupCandidates.forEachIndexed { index, candidate ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${index + 1}. ${candidate.groups.joinToString(" + ") { it.name }}", fontWeight = FontWeight.Medium)
-                                    Text(candidate.reason + "；共 ${candidate.groups.sumOf { it.count }} 条细分规则", style = MaterialTheme.typography.bodySmall)
-                                    Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
-                                    TextButton(onClick = { tapFeedback(); prepareSelectedGroupMerge(candidate.groups) }, enabled = !busy) { Text("检查并合并这两个规则组") }
-                                }
-                                if (index < groupCleanupCandidates.lastIndex) HorizontalDivider()
+                            val query = groupSearch.trim()
+                            val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
+                                group.name.contains(query, ignoreCase = true) ||
+                                    group.originalName.contains(query, ignoreCase = true) ||
+                                    rules.any { rule ->
+                                        rule.group == group.originalName &&
+                                            (rule.matches.contains(query, ignoreCase = true) ||
+                                                rule.key.contains(query, ignoreCase = true) ||
+                                                rule.displayGroup.contains(query, ignoreCase = true) ||
+                                                rule.raw.toString().contains(query, ignoreCase = true))
+                                    }
                             }
-                            Text("疑似重复细分规则：${duplicateRuleGroups.values.sum()} 条", fontWeight = FontWeight.SemiBold)
-                            duplicateRuleGroups.forEach { (name, count) -> Text("• $name：多出 $count 条相同规则指纹", style = MaterialTheme.typography.bodySmall) }
-                            Text("空规则组：${emptyGroupNames.size} 个", fontWeight = FontWeight.SemiBold)
-                            if (emptyGroupNames.isNotEmpty()) Text(emptyGroupNames.joinToString("、"), style = MaterialTheme.typography.bodySmall)
-                            Text("重复规则和空组目前只标记提示，不会自动删除；合并前仍会再次执行安全检查。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                val query = groupSearch.trim()
-                val visibleGroups = if (query.isBlank()) groups else groups.filter { group ->
-                    group.name.contains(query, ignoreCase = true) ||
-                        group.originalName.contains(query, ignoreCase = true) ||
-                        rules.any { rule ->
-                            rule.group == group.originalName &&
-                                (rule.matches.contains(query, ignoreCase = true) ||
-                                    rule.key.contains(query, ignoreCase = true) ||
-                                    rule.displayGroup.contains(query, ignoreCase = true) ||
-                                    rule.raw.toString().contains(query, ignoreCase = true))
-                        }
-                }
-
+            
             item {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("规则组整理", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                            Text("扫描名称相似且执行配置一致的规则组，并检查重复细分规则和空规则组。扫描只读，不会自动改动订阅。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            OutlinedButton(onClick = { tapFeedback(); scanGroupCleanup() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("扫描并整理规则组") }
+                                            if (groupCleanupScanDone) {
+                                                Text("可安全合并：${groupCleanupCandidates.size} 组", fontWeight = FontWeight.SemiBold)
+                                                groupCleanupCandidates.forEachIndexed { index, candidate ->
+                                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text("${index + 1}. ${candidate.groups.joinToString(" + ") { it.name }}", fontWeight = FontWeight.Medium)
+                                                        Text(candidate.reason + "；共 ${candidate.groups.sumOf { it.count }} 条细分规则", style = MaterialTheme.typography.bodySmall)
+                                                        Text(candidate.assessment.reasons.joinToString("；"), style = MaterialTheme.typography.labelSmall)
+                                                        TextButton(onClick = { tapFeedback(); prepareSelectedGroupMerge(candidate.groups) }, enabled = !busy) { Text("检查并合并这两个规则组") }
+                                                    }
+                                                    if (index < groupCleanupCandidates.lastIndex) HorizontalDivider()
+                                                }
+                                                Text("疑似重复细分规则：${duplicateRuleGroups.values.sum()} 条", fontWeight = FontWeight.SemiBold)
+                                                duplicateRuleGroups.forEach { (name, count) -> Text("• $name：多出 $count 条相同规则指纹", style = MaterialTheme.typography.bodySmall) }
+                                                Text("空规则组：${emptyGroupNames.size} 个", fontWeight = FontWeight.SemiBold)
+                                                if (emptyGroupNames.isNotEmpty()) Text(emptyGroupNames.joinToString("、"), style = MaterialTheme.typography.bodySmall)
+                                                Text("重复规则和空组目前只标记提示，不会自动删除；合并前仍会再次执行安全检查。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                    
                                     Text("规则组（点击展开查看组内细分规则）", fontWeight = FontWeight.Bold)
                                     OutlinedButton(
                                         onClick = { scanMergeCandidates() },
@@ -1088,7 +1089,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                     }
                 }
 
-            }
+        }
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         buildProgress?.let { p ->
