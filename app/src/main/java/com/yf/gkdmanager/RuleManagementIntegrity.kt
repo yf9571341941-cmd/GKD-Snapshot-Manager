@@ -300,9 +300,9 @@ internal object RuleManagementIntegrity {
 
     private fun canonical(value: com.google.gson.JsonElement): String = when {
         value.isJsonObject -> value.asJsonObject.keySet().sorted().joinToString(",", "{", "}") { key ->
-            com.google.gson.Gson().toJson(key) + ":" + canonical(value.asJsonObject.get(key))
+            com.google.gson.GsonBuilder().disableHtmlEscaping().create().toJson(key) + ":" + canonical(value.asJsonObject.get(key))
         }
         value.isJsonArray -> value.asJsonArray.joinToString(",", "[", "]") { canonical(it) }
-        else -> com.google.gson.Gson().toJson(value)
+        else -> com.google.gson.GsonBuilder().disableHtmlEscaping().create().toJson(value)
     }
 }
