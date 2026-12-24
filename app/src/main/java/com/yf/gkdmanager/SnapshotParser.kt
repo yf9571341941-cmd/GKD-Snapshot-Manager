@@ -38,8 +38,14 @@ data class SnapshotNode(
     }
 
     fun bestSelector(nodes: List<SnapshotNode>): Pair<String, Int> {
-        val scored = selectorCandidates().map { selector -> selector to nodes.count { it.matchesCandidate(selector) } }
-        return scored.firstOrNull { it.second == 1 } ?: scored.minByOrNull { it.second }
+        val counts = HashMap<String, Int>()
+        nodes.forEach { node ->
+            node.selectorCandidates().forEach { candidate ->
+                counts[candidate] = (counts[candidate] ?: 0) + 1
+            }
+        }
+        val candidates = selectorCandidates().map { it to (counts[it] ?: 0) }
+        return candidates.firstOrNull { it.second == 1 } ?: candidates.minByOrNull { it.second }
             ?: ("@View[clickable=true]" to nodes.count { it.clickable })
     }
 
@@ -73,7 +79,25 @@ data class SnapshotResult(
     val archiveName: String, val snapshotId: String?, val packageName: String, val appName: String,
     val activityId: String, val nodes: List<SnapshotNode>, val allNodes: List<SnapshotNode>,
     val screenshot: Bitmap?, val warnings: List<String>
-)
+) {
+    // Candidate selector counts are indexed once per imported snapshot and reused by every screen.
+    val selectorChecks: Map<Int, Pair<String, Int>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val counts = HashMap<String, Int>(allNodes.size * 3)
+        allNodes.forEach { node ->
+            node.selectorCandidates().forEach { candidate ->
+                counts[candidate] = (counts[candidate] ?: 0) + 1
+            }
+        }
+        val clickableCount = allNodes.count { it.clickable }
+        nodes.associate { node ->
+            val candidates = node.selectorCandidates().map { it to (counts[it] ?: 0) }
+            val best = candidates.firstOrNull { it.second == 1 }
+                ?: candidates.minByOrNull { it.second }
+                ?: ("@View[clickable=true]" to clickableCount)
+            node.id to best
+        }
+    }
+}
 
 object SnapshotParser {
     private const val MAX_ENTRIES = 500
