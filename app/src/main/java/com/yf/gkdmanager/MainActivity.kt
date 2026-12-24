@@ -99,6 +99,9 @@ private fun SnapshotManagerScreen() {
     var snapshot by remember { mutableStateOf<SnapshotResult?>(null) }
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var selectedTextNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var textOptionsExpanded by remember { mutableStateOf(false) }
+    var showTextOptionSearch by remember { mutableStateOf(false) }
+    var textOptionQuery by remember { mutableStateOf("") }
     var textAssociationMode by remember { mutableStateOf(false) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
@@ -553,7 +556,60 @@ private fun SnapshotManagerScreen() {
                                 FilterChip(selected = textAssociationMode, onClick = { textAssociationMode = !textAssociationMode; selectedTextNodeIds = emptySet(); if (textAssociationMode) { coordinateMode = false; coordinatePoint = null; selectedNodeIds = emptySet() } }, label = { Text(if (textAssociationMode) "文字关联模式已开启" else "启用文字关联模式") })
                                 if (textAssociationMode) {
                                     Text("已选择文字节点：${selectedTextNodeIds.size} 个", color = MaterialTheme.colorScheme.primary)
-                                    snap.allNodes.filter { !it.text.isNullOrBlank() || !it.desc.isNullOrBlank() }.forEach { node ->
+                                    val allTextOptions = remember(snap) {
+                                        snap.allNodes.filter { !it.text.isNullOrBlank() || !it.desc.isNullOrBlank() }
+                                    }
+                                    val filteredTextOptions = allTextOptions.filter { node ->
+                                        val query = textOptionQuery.trim()
+                                        query.isBlank() || listOfNotNull(
+                                            node.text, node.desc, node.className,
+                                            TextLinkedRuleBuilder.build(snap, node)?.clickParent?.displayName
+                                        ).any { it.contains(query, ignoreCase = true) } || node.id.toString().contains(query)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(onClick = {
+                                            textOptionsExpanded = !textOptionsExpanded
+                                        }, modifier = Modifier.weight(1f)) {
+                                            Text(if (textOptionsExpanded) "收起选项" else "展开全部（${allTextOptions.size}）")
+                                        }
+                                        OutlinedButton(onClick = {
+                                            showTextOptionSearch = !showTextOptionSearch
+                                            if (!showTextOptionSearch) textOptionQuery = ""
+                                        }, modifier = Modifier.weight(1f)) {
+                                            Text(if (showTextOptionSearch) "关闭搜索" else "搜索选项")
+                                        }
+                                    }
+                                    if (showTextOptionSearch) {
+                                        OutlinedTextField(
+                                            value = textOptionQuery,
+                                            onValueChange = { textOptionQuery = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true,
+                                            label = { Text("搜索文字、描述、父节点或节点 ID") },
+                                            trailingIcon = {
+                                                if (textOptionQuery.isNotEmpty()) {
+                                                    TextButton(onClick = { textOptionQuery = "" }) { Text("清空") }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    val visibleTextOptions = if (textOptionsExpanded || textOptionQuery.isNotBlank()) {
+                                        filteredTextOptions
+                                    } else {
+                                        filteredTextOptions.take(12)
+                                    }
+                                    Text(
+                                        if (textOptionQuery.isNotBlank()) "搜索结果：${filteredTextOptions.size} 项"
+                                        else if (textOptionsExpanded) "显示全部 ${filteredTextOptions.size} 项"
+                                        else "默认显示前 ${visibleTextOptions.size} 项，共 ${allTextOptions.size} 项",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    visibleTextOptions.forEach { node ->
                                         val linked = TextLinkedRuleBuilder.build(snap, node)
                                         val checked = node.id in selectedTextNodeIds
                                         Row(Modifier.fillMaxWidth().selectable(selected = checked, onClick = { if (linked != null) selectedTextNodeIds = if (checked) selectedTextNodeIds - node.id else selectedTextNodeIds + node.id }), verticalAlignment = Alignment.CenterVertically) {
@@ -566,10 +622,15 @@ private fun SnapshotManagerScreen() {
                                         }
                                         HorizontalDivider()
                                     }
-                                }
-                            }
-                        }
-                    }
+                                    if (visibleTextOptions.isEmpty()) {
+                                        Text("没有匹配的文字节点。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (!textOptionsExpanded && textOptionQuery.isBlank() && allTextOptions.size > visibleTextOptions.size) {
+                                        TextButton(
+                                            onClick = { textOptionsExpanded = true },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text("展开剩余 ${allTextOptions.size - visibleTextOptions.size} 项") }
+                                    }
                 }
                 item {
                     Card {
