@@ -75,6 +75,43 @@ private fun findCoordinateAnchor(snapshot: SnapshotResult, point: CoordinatePoin
     ).firstOrNull()
 }
 
+
+/**
+ * Best-effort text-node association for a screenshot coordinate. Prefer a unique usable
+ * text/description node that contains the point; otherwise choose a clearly nearest text
+ * descendant inside the already validated coordinate anchor.
+ */
+private fun findTextAnchor(
+    snapshot: SnapshotResult,
+    point: CoordinatePoint,
+    coordinateAnchor: CoordinateAnchor?
+): Pair<SnapshotNode, TextLinkedRule>? {
+    val bitmap = snapshot.screenshot ?: return null
+    val targetX = point.x * bitmap.width
+    val targetY = point.y * bitmap.height
+    val parentBounds = coordinateAnchor?.node?.bounds
+    val candidates = snapshot.allNodes.mapNotNull { node ->
+        if (!node.visible || !node.enabled) return@mapNotNull null
+        val bounds = node.bounds ?: return@mapNotNull null
+        if (parentBounds != null && !parentBounds.contains(bounds)) return@mapNotNull null
+        val linked = TextLinkedRuleBuilder.build(snapshot, node) ?: return@mapNotNull null
+        val contains = bounds.contains(targetX, targetY)
+        val distance = kotlin.math.hypot(
+            ((bounds.left + bounds.right) / 2f - targetX).toDouble(),
+            ((bounds.top + bounds.bottom) / 2f - targetY).toDouble()
+        ).toFloat()
+        Triple(node to linked, contains, distance)
+    }.sortedWith(
+        compareByDescending<Triple<Pair<SnapshotNode, TextLinkedRule>, Boolean, Float>> { it.second }
+            .thenBy { it.third }
+    )
+    val best = candidates.firstOrNull() ?: return null
+    val second = candidates.getOrNull(1)
+    val clearlyBest = second == null || (best.second && !second.second) ||
+        (!best.second && second.third - best.third >= 12f)
+    return if (clearlyBest) best.first else null
+}
+
 private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
 private const val TARGET_PATH = "custom/gkd.json5"
 private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
@@ -105,7 +142,6 @@ private fun SnapshotManagerScreen() {
     var textAssociationMode by remember { mutableStateOf(false) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var coordinateMode by remember { mutableStateOf(false) }
-    var screenshotOcrMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
     val coordinateAnchor = remember(snapshot, coordinatePoint, coordinateMode) {
         if (coordinateMode && snapshot != null && coordinatePoint != null) findCoordinateAnchor(snapshot!!, coordinatePoint!!) else null
@@ -440,25 +476,6 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                     item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FilterChip(
-                                selected = screenshotOcrMode,
-                                onClick = {
-                                    screenshotOcrMode = !screenshotOcrMode
-                                    if (screenshotOcrMode) {
-                                        coordinateMode = false
-                                        coordinatePoint = null
-                                        textAssociationMode = true
-                                        selectedNodeIds = emptySet()
-                                        selectedTextNodeIds = emptySet()
-                                    }
-                                },
-                                label = { Text(if (screenshotOcrMode) "截图文字点选已开启" else "截图文字点选（OCR）") }
-                            )
-                            Text("点击截图中的文字自动识别并关联节点", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    item {
                         SnapshotVisualPicker(
                             snapshot = snap,
                             selectedNodeIds = selectedNodeIds,
@@ -472,56 +489,18 @@ private fun SnapshotManagerScreen() {
                                 val anchor = findCoordinateAnchor(snap, point)
                                 selectedNodeIds = anchor?.let { setOf(it.node.id) } ?: emptySet()
                                 focusedNodeId = anchor?.node?.id
-                                status = if (anchor != null) "坐标已命中并自动勾选节点 N${anchor.node.id}（${anchor.node.displayName}），选择器在快照中唯一。" else "该坐标附近没有找到唯一可用节点，请调整点位。"
-                                error = if (anchor == null) "未找到唯一可用节点：请点在目标控件内部，或改用文字关联模式。" else null
+                                val textAnchor = if (anchor != null) findTextAnchor(snap, point, anchor) else null
+                                selectedTextNodeIds = textAnchor?.let { setOf(it.first.id) } ?: emptySet()
+                                if (textAnchor != null) textAssociationMode = true
+                                status = when {
+                                    anchor == null -> "该坐标附近没有找到唯一可用节点，请调整点位。"
+                                    textAnchor != null -> "坐标已自动勾选触发节点 N${anchor.node.id}，并匹配文字节点 N${textAnchor.first.id}「${textAnchor.first.text ?: textAnchor.first.desc}」。"
+                                    else -> "坐标已自动勾选唯一触发节点 N${anchor.node.id}；该位置没有明确可用的文字节点，仍可使用坐标规则。"
+                                }
+                                error = if (anchor == null) "未找到唯一可用节点：请点在目标控件内部，或改用无障碍节点模式。" else null
                             },
                             coordinateAnchorNodeId = coordinateAnchor?.node?.id,
                             selectorChecks = snap.selectorChecks,
-                            screenshotOcrMode = screenshotOcrMode,
-                            onOcrTextRecognized = { recognized, centerX, centerY ->
-                                if (recognized.isNotBlank()) {
-                                    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), "")
-                                    val exact = snap.allNodes.filter { node ->
-                                        listOfNotNull(node.text, node.desc).any { normalize(it) == normalize(recognized) }
-                                    }
-                                    val usable = exact.mapNotNull { node ->
-                                        TextLinkedRuleBuilder.build(snap, node)?.let { node to it }
-                                    }
-                                    val targetX = centerX * (snap.screenshot?.width ?: 1)
-                                    val targetY = centerY * (snap.screenshot?.height ?: 1)
-                                    val ranked = usable.map { pair ->
-                                        val bounds = pair.first.bounds
-                                        val contains = bounds?.contains(targetX, targetY) == true
-                                        val distance = if (bounds == null) Float.MAX_VALUE else kotlin.math.hypot(
-                                            ((bounds.left + bounds.right) / 2f - targetX).toDouble(),
-                                            ((bounds.top + bounds.bottom) / 2f - targetY).toDouble()
-                                        ).toFloat()
-                                        Triple(pair, contains, distance)
-                                    }.sortedWith(compareByDescending<Triple<Pair<SnapshotNode, TextLinkedRule>, Boolean, Float>> { it.second }.thenBy { it.third })
-                                    val best = ranked.firstOrNull()
-                                    val unambiguous = best != null && (ranked.size == 1 ||
-                                        best.second && ranked.drop(1).none { it.second } ||
-                                        (!best.second && ranked.getOrNull(1)?.third?.let { it - best.third > 2f } == true))
-                                    if (unambiguous && best != null) {
-                                        selectedTextNodeIds = setOf(best.first.first.id)
-                                        textAssociationMode = true
-                                        status = "OCR 已识别「$recognized」，自动勾选最近的可用文字节点 N${best.first.first.id}，关联父节点 N${best.first.second.clickParent.id}。"
-                                        error = null
-                                    } else {
-                                        selectedTextNodeIds = emptySet()
-                                        status = if (exact.isEmpty()) {
-                                            "OCR 识别到「$recognized」，但快照无完全匹配的文字/描述节点；不能仅凭图片文字生成规则。"
-                                        } else if (usable.isEmpty()) {
-                                            "OCR 识别到「$recognized」，但对应节点没有唯一可点击父节点。"
-                                        } else {
-                                            "OCR 识别到「$recognized」，但有多个距离相近的可用节点；请在文字选项列表中手动选择。"
-                                        }
-                                        error = status
-                                    }
-                                } else {
-                                    status = "没有识别到可用文字，请点击文字区域中央重试。"
-                                }
-                            }
                         )
                     }
                     item {
@@ -627,12 +606,12 @@ private fun SnapshotManagerScreen() {
                                     val visibleTextOptions = if (textOptionsExpanded || textOptionQuery.isNotBlank()) {
                                         filteredTextOptions
                                     } else {
-                                        filteredTextOptions.take(12)
+                                        allTextOptions.filter { it.id in selectedTextNodeIds }
                                     }
                                     Text(
                                         if (textOptionQuery.isNotBlank()) "搜索结果：${filteredTextOptions.size} 项"
                                         else if (textOptionsExpanded) "显示全部 ${filteredTextOptions.size} 项"
-                                        else "默认显示前 ${visibleTextOptions.size} 项，共 ${allTextOptions.size} 项",
+                                        else "当前仅显示已勾选的 ${visibleTextOptions.size} 个文字节点",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -650,13 +629,12 @@ private fun SnapshotManagerScreen() {
                                         HorizontalDivider()
                                     }
                                     if (visibleTextOptions.isEmpty()) {
-                                        Text("没有匹配的文字节点。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (!textOptionsExpanded && textOptionQuery.isBlank() && allTextOptions.size > visibleTextOptions.size) {
-                                        TextButton(
-                                            onClick = { textOptionsExpanded = true },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) { Text("展开剩余 ${allTextOptions.size - visibleTextOptions.size} 项") }
+                                        Text(
+                                            if (textOptionQuery.isNotBlank()) "没有匹配的文字节点。"
+                                            else if (textOptionsExpanded) "快照中没有可展示的文字节点。"
+                                            else "当前没有已勾选的文字节点；可展开列表或搜索后手动选择。",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     }
                                 }
