@@ -118,19 +118,28 @@ internal object GkdRuleCertification {
                 val groupKeys = mutableListOf<Int>()
                 groups.forEach groupLoop@{ element ->
                     val group = runCatching { element.asJsonObject }.getOrNull() ?: return@groupLoop
-                    val key = runCatching { group.get("key")?.asInt }.getOrNull()
-                    if (key == null) structuralErrors += "$appId / ${group.get("name")?.asString ?: "未命名规则组"}：规则组缺少有效整数 key"
-                    else groupKeys += key
+                    val keyElement = group.get("key")
+                    if (keyElement != null && !keyElement.isJsonNull &&
+                        keyElement.isJsonPrimitive && keyElement.asJsonPrimitive.isNumber) {
+                        runCatching { keyElement.asInt }.getOrNull()?.let { groupKeys += it }
+                    }
                 }
                 val duplicatedGroupKeys = groupKeys.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
                 if (duplicatedGroupKeys.isNotEmpty()) structuralErrors += "$appId：规则组 key 重复：${duplicatedGroupKeys.joinToString("、")}"
 
+                // Validate key presence only for groups touched by this import.
+                // Unmodified legacy groups must not block an unrelated rule addition.
                 items.filter { it.appId == appId }.map { it.groupName }.distinct().forEach groupNameLoop@{ groupName ->
                     val group = groups.firstOrNull { runCatching { it.asJsonObject.get("name")?.asString == groupName }.getOrDefault(false) }?.asJsonObject
                     if (group == null) {
                         structuralErrors += "$appId / $groupName：合并后找不到目标规则组"
                         return@groupNameLoop
                     }
+                    val targetKey = group.get("key")
+                    val validTargetKey = targetKey != null && !targetKey.isJsonNull &&
+                        targetKey.isJsonPrimitive && targetKey.asJsonPrimitive.isNumber &&
+                        runCatching { targetKey.asInt }.getOrNull() != null
+                    if (!validTargetKey) structuralErrors += "$appId / $groupName：目标规则组缺少有效整数 key"
                     val rules = group.getAsJsonArray("rules") ?: JsonArray()
                     val ruleKeys = mutableListOf<Int>()
                     rules.forEach ruleLoop@{ element ->
