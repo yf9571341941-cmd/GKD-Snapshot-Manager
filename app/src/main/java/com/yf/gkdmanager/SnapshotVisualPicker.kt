@@ -53,7 +53,6 @@ internal fun SnapshotVisualPicker(
     val currentOnFocusedNodeChange by rememberUpdatedState(onFocusedNodeChange)
     val currentOnCoordinateChange by rememberUpdatedState(onCoordinateChange)
     val currentOnOcrTextRecognized by rememberUpdatedState(onOcrTextRecognized)
-    val currentOcrMode by rememberUpdatedState(screenshotOcrMode)
     val ocrRecognizer = remember { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     var ocrBounds by remember(snapshot) { mutableStateOf<android.graphics.Rect?>(null) }
     var ocrStatus by remember(snapshot) { mutableStateOf("") }
@@ -90,7 +89,28 @@ internal fun SnapshotVisualPicker(
                         detectTapGestures { tap ->
                             val px = tap.x / size.width * bitmap.width
                             val py = tap.y / size.height * bitmap.height
-                            if (coordinateMode) {
+                            if (screenshotOcrMode) {
+                                ocrStatus = "正在识别点击位置的文字…"
+                                ocrBounds = null
+                                ocrRecognizer.process(InputImage.fromBitmap(bitmap, 0))
+                                    .addOnSuccessListener { result ->
+                                        val hit = result.textBlocks.flatMap { it.lines }.firstOrNull { line ->
+                                            line.boundingBox?.contains(px.toInt(), py.toInt()) == true
+                                        }
+                                        if (hit != null) {
+                                            ocrBounds = hit.boundingBox?.let { Rect(it) }
+                                            ocrStatus = "识别到：${hit.text}"
+                                            currentOnOcrTextRecognized(hit.text)
+                                        } else {
+                                            ocrStatus = "点击位置未识别到文字，请点文字区域中央。"
+                                            currentOnOcrTextRecognized("")
+                                        }
+                                    }
+                                    .addOnFailureListener { failure ->
+                                        ocrStatus = "OCR 识别失败：${failure.localizedMessage ?: "未知错误"}"
+                                        currentOnOcrTextRecognized("")
+                                    }
+                            } else if (coordinateMode) {
                                 currentOnCoordinateChange(CoordinatePoint(
                                     (px / bitmap.width).coerceIn(0f, 1f),
                                     (py / bitmap.height).coerceIn(0f, 1f)
@@ -108,7 +128,15 @@ internal fun SnapshotVisualPicker(
                         }
                     }
                 ) {
-                    ocrBounds?.let { b ->\n                        val left = b.left.toFloat() / bitmap.width * size.width\n                        val top = b.top.toFloat() / bitmap.height * size.height\n                        val right = b.right.toFloat() / bitmap.width * size.width\n                        val bottom = b.bottom.toFloat() / bitmap.height * size.height\n                        drawRect(Color(0x55FF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)))\n                        drawRect(Color(0xFFFF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)), style = Stroke(4f))\n                    }\n                    if (!coordinateMode && !screenshotOcrMode) {
+                    ocrBounds?.let { b ->
+                        val left = b.left.toFloat() / bitmap.width * size.width
+                        val top = b.top.toFloat() / bitmap.height * size.height
+                        val right = b.right.toFloat() / bitmap.width * size.width
+                        val bottom = b.bottom.toFloat() / bitmap.height * size.height
+                        drawRect(Color(0x55FF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)))
+                        drawRect(Color(0xFFFF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)), style = Stroke(4f))
+                    }
+                    if (!coordinateMode && !screenshotOcrMode) {
                         drawableNodes.forEach { node ->
                             val selected = node.id in selectedNodeIds
                             val focused = node.id == focusedNodeId
@@ -156,7 +184,10 @@ internal fun SnapshotVisualPicker(
                 Text("·", color = MaterialTheme.colorScheme.outline)
                 Text(if (coordinateMode) if (coordinateAnchorNodeId != null) "自动锚点：N$coordinateAnchorNodeId" else "点击截图设置坐标" else if (screenshotOcrMode) "点击图片中的文字进行识别" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
             }
-            if (screenshotOcrMode && ocrStatus.isNotBlank()) {\n                Text(ocrStatus, color = if (ocrStatus.startsWith("识别到")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)\n            }\n            if (coordinateMode && coordinatePoint != null) {
+            if (screenshotOcrMode && ocrStatus.isNotBlank()) {
+                Text(ocrStatus, color = if (ocrStatus.startsWith("识别到")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (coordinateMode && coordinatePoint != null) {
                 Text(
                     "选中位置：X ${(coordinatePoint.x * 10000f).toInt() / 100f}% · Y ${(coordinatePoint.y * 10000f).toInt() / 100f}%",
                     color = MaterialTheme.colorScheme.primary,
