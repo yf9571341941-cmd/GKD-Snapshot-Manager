@@ -88,6 +88,8 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
     var duplicateRuleGroups by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var emptyGroupNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var pending by remember { mutableStateOf<String?>(null) }
+    // 与永久删除操作一起提交的改名配置清理内容；普通排除/恢复不触碰改名记录。
+    var pendingNameOverrides by remember { mutableStateOf<String?>(null) }
     var pendingInfo by remember { mutableStateOf("") }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
     var healthReport by remember { mutableStateOf<RuleHealthReport?>(null) }
@@ -265,6 +267,20 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             }
             if (!exists) a.put(JSONObject().put("appId", appId).put("groupName", groupName))
             cfg.put(field, a)
+            if (permanent) {
+                val names = JSONObject(nameOverridesText)
+                val oldOverrides = names.optJSONArray("overrides") ?: JSONArray()
+                val keptOverrides = JSONArray()
+                for (i in 0 until oldOverrides.length()) {
+                    val item = oldOverrides.optJSONObject(i) ?: continue
+                    if (!(item.optString("appId") == appId &&
+                        item.optString("originalName") == groupName)) keptOverrides.put(item)
+                }
+                if (keptOverrides.length() != oldOverrides.length()) {
+                    names.put("overrides", keptOverrides)
+                    pendingNameOverrides = names.toString(2) + "\n"
+                } else pendingNameOverrides = null
+            } else pendingNameOverrides = null
             pendingInfo = (if (permanent) "永久删除规则组：" else "排除规则组：") + "$groupName（$appId）"
             pending = cfg.toString(2) + "\n"
         } catch (t: Throwable) { error = t.message ?: "无法生成规则组变更预览" }
@@ -361,8 +377,21 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 val a = cfg.optJSONArray(field) ?: JSONArray()
                 if ((0 until a.length()).none { a.optString(it) == appId }) a.put(appId)
                 cfg.put(field, a)
+                if (permanent) {
+                    val names = JSONObject(nameOverridesText)
+                    val oldOverrides = names.optJSONArray("overrides") ?: JSONArray()
+                    val keptOverrides = JSONArray()
+                    for (i in 0 until oldOverrides.length()) {
+                        val item = oldOverrides.optJSONObject(i) ?: continue
+                        if (item.optString("appId") != appId) keptOverrides.put(item)
+                    }
+                    if (keptOverrides.length() != oldOverrides.length()) {
+                        names.put("overrides", keptOverrides)
+                        pendingNameOverrides = names.toString(2) + "\n"
+                    } else pendingNameOverrides = null
+                } else pendingNameOverrides = null
                 pendingInfo = (if (permanent) "永久删除应用：" else "排除应用：") +
-                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。"
+                    "${appList.firstOrNull { it.second == appId }?.first ?: appId}（${appId}）及其全部规则。""
             } else {
                 val field = if (permanent) "deletedRules" else "excludedRules"
                 val a = cfg.optJSONArray(field) ?: JSONArray()
@@ -411,10 +440,22 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
         busy = true; error = null
         scope.launch {
             try {
+                val namesBody = pendingNameOverrides
+                if (namesBody != null) {
+                    val latestNames = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
+                    if (latestNames.second != nameOverridesSha) {
+                        throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作；本次删除尚未提交。")
+                    }
+                    val namesResult = withContext(Dispatchers.IO) {
+                        RMApi.writeNameConfig(secret.trim(), namesBody, nameOverridesSha, "cascade cleanup after permanent deletion")
+                    }
+                    nameOverridesText = namesBody
+                    nameOverridesSha = namesResult.second
+                }
                 val latest = withContext(Dispatchers.IO) { RMApi.readConfig(secret.trim()) }
                 if (latest.second != configSha) throw IllegalStateException("管理配置已被其他操作更新，请重新读取后再操作。")
                 val result = withContext(Dispatchers.IO) { RMApi.write(secret.trim(), body, configSha, pendingInfo) }
-                configText = body; configSha = result.second; pending = null
+                configText = body; configSha = result.second; pending = null; pendingNameOverrides = null
                 source?.let { refreshAppLists(it, configText) }
                 if (appId !in appList.map { it.second }) {
                     appId = appList.firstOrNull()?.second.orEmpty()
