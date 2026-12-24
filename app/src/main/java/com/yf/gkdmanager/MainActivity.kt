@@ -197,7 +197,8 @@ private fun SnapshotManagerScreen() {
 
     fun buildPreview(
         aiAncestorOverrides: Map<Int, Int> = emptyMap(),
-        aiAttempted: Boolean = false
+        aiAttempted: Boolean = false,
+        titleAuditApproved: Boolean = false
     ) {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
@@ -378,6 +379,60 @@ private fun SnapshotManagerScreen() {
                     if (parent != null) addProperty("matchRoot", true)
                     addProperty("action", "click")
                     if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
+                }
+            }
+            if (mode == "merge") {
+                val candidate = RuleTitleMergeSafety.collectCandidates(
+                    snap.packageName, snap.activityId, publishedSubscriptionText, source
+                ).firstOrNull { it.name == title }
+                if (candidate == null) {
+                    error = "无法从已发布订阅和自定义订阅中确认目标标题组；为避免误合并，请新建独立标题。"
+                    return
+                }
+                val localAssessment = RuleTitleMergeSafety.assess(
+                    candidate.group, candidate.allGroups, snap.activityId, newRules
+                )
+                if (localAssessment.verdict == RuleTitleMergeVerdict.BLOCKED) {
+                    error = "安全添加已阻止：\\n" + localAssessment.reasons.joinToString("\\n") +
+                        "\\n请改为新建独立标题组。"
+                    return
+                }
+                if (!titleAuditApproved) {
+                    val auditKey = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
+                    if (!arkEnabled || auditKey.isBlank()) {
+                        error = "本地结构检查未发现硬性错误，但无法确认标题组的功能分类是否匹配。请启用并配置方舟 AI 完成安全审核，或新建独立标题组。"
+                        return
+                    }
+                    val selectedAtAudit = selectedNodeIds.toSet()
+                    val titleAtAudit = title
+                    arkBusy = true
+                    error = null
+                    status = "本地结构检查通过，正在审核目标标题组与新规则的功能兼容性…"
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                ArkResponsesClient.auditRuleTitleMerge(
+                                    auditKey, snap.packageName, snap.activityId,
+                                    candidate.group, candidate.allGroups, newRules
+                                )
+                            }
+                            val (decision, reasons) = RuleTitleMergeSafety.parseAiDecision(result.text)
+                            if (snapshot !== snap || selectedNodeIds != selectedAtAudit ||
+                                (if (mode == "new") newTitle.trim() else existingTitle.trim()) != titleAtAudit) {
+                                error = "审核期间快照、控件或目标标题发生变化；本次审核结果未应用，请重新生成预览。"
+                            } else if (decision == "SAFE") {
+                                status = "安全审核通过：${reasons.joinToString("；").ifBlank { "功能分类与组配置兼容" }}。正在生成预览…"
+                                buildPreview(aiAncestorOverrides, aiAttempted, true)
+                            } else {
+                                error = "安全添加未通过：${reasons.joinToString("；").ifBlank { "AI 无法确认兼容性" }}。请新建独立标题组。"
+                            }
+                        } catch (t: Throwable) {
+                            error = "安全审核未能完成，已阻止合并：${t.message ?: "未知错误"}。你可以配置方舟 AI 后重试，或新建独立标题组。"
+                        } finally {
+                            arkBusy = false
+                        }
+                    }
+                    return
                 }
             }
             val staged = newRules.map { rule ->
