@@ -119,6 +119,16 @@ internal fun SnapshotVisualPicker(
                             }
                         }
                     } else {
+                        focusedNodeId?.let { focusedId ->
+                            drawableNodes.firstOrNull { it.id == focusedId }?.bounds?.let { b ->
+                                val left = b.left.toFloat() / bitmap.width * size.width
+                                val top = b.top.toFloat() / bitmap.height * size.height
+                                val right = b.right.toFloat() / bitmap.width * size.width
+                                val bottom = b.bottom.toFloat() / bitmap.height * size.height
+                                drawRect(Color(0x55FF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)))
+                                drawRect(Color(0xFFFF9800), Offset(left, top), Size((right-left).coerceAtLeast(1f), (bottom-top).coerceAtLeast(1f)), style = Stroke(6f))
+                            }
+                        }
                         coordinatePoint?.let { point ->
                             val x = point.x * size.width
                             val y = point.y * size.height
@@ -133,6 +143,9 @@ internal fun SnapshotVisualPicker(
                 Text("截图 ${bitmap.width} × ${bitmap.height}", style = MaterialTheme.typography.labelSmall)
                 Text("·", color = MaterialTheme.colorScheme.outline)
                 Text(if (coordinateMode) "点击截图设置坐标" else if (focusedNodeId != null) "已定位：N$focusedNodeId" else "可点击节点 ${snapshot.nodes.size} 个", style = MaterialTheme.typography.labelSmall)
+            }
+            if (coordinateMode && focusedNodeId != null) {
+                Text("自动命中节点：N$focusedNodeId（橙色高亮）", color = Color(0xFFFF9800), style = MaterialTheme.typography.labelMedium)
             }
             if (coordinateMode && coordinatePoint != null) {
                 Text(
