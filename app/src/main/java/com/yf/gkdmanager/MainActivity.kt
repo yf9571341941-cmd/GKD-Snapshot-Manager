@@ -33,6 +33,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
 private const val TARGET_PATH = "custom/gkd.json5"
@@ -78,6 +79,11 @@ private fun SnapshotManagerScreen() {
     var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
     var showManager by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var stagedRules by remember { mutableStateOf(StagingStore.load(context)) }
+    var selectedStagedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showClearSnapshotConfirm by remember { mutableStateOf(false) }
+    var showClearStagingConfirm by remember { mutableStateOf(false) }
+    var stagedCandidate by remember { mutableStateOf<List<StagedRule>?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -243,86 +249,142 @@ private fun SnapshotManagerScreen() {
                 if (duplicateGroups.isNotEmpty()) duplicateSelections += "${node.displayName} → ${duplicateGroups.joinToString("、")}"
                 JsonObject().apply { addProperty("matches", matches); addProperty("action", "click"); if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl) }
             }
-            val targetGroup = group ?: JsonObject().apply {
-                addProperty("name", title)
-                addProperty("enable", true)
-                addProperty(
-                    "desc",
-                    if (mode == "merge") {
-                        "向已发布整合订阅中的同应用同名规则组追加快照规则；原有上游规则由订阅整合流程保留。"
-                    } else {
-                        "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。"
-                    }
+            val staged = newRules.map { rule ->
+                StagedRule(
+                    id = UUID.randomUUID().toString(),
+                    appId = snap.packageName,
+                    appName = snap.appName,
+                    groupName = title,
+                    mode = mode,
+                    activityId = snap.activityId,
+                    rule = rule.deepCopy()
                 )
-                if (snap.activityId.isNotBlank()) addProperty("activityIds", snap.activityId)
-                add("rules", JsonArray())
             }
-            val currentRules = targetGroup.getAsJsonArray("rules") ?: JsonArray().also { targetGroup.add("rules", it) }
-            var nextKey = (currentRules.mapNotNull { runCatching { it.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
-            newRules.forEach { rule -> rule.addProperty("key", nextKey++); currentRules.add(rule) }
-            if (group == null) groups.add(targetGroup)
-            if (group != null && snap.activityId.isNotBlank()) {
-                val old = group.get("activityIds"); val activities = linkedSetOf<String>()
-                if (old != null && old.isJsonArray) old.asJsonArray.forEach { activities += it.asString }
-                else if (old != null && !old.isJsonNull) activities += old.asString
-                activities += snap.activityId
-                if (activities.size == 1) group.addProperty("activityIds", activities.first())
-                else group.add("activityIds", JsonArray().apply { activities.forEach { add(it) } })
-            }
-            val formatted = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n"
-            pendingText = formatted
+            stagedCandidate = staged
             preview = buildString {
-                appendLine("批量提交预览（尚未写入 GitHub）")
-                appendLine("目标：$TARGET_REPO/$TARGET_PATH")
+                appendLine("暂存预览（尚未写入 GitHub）")
                 appendLine("应用：${snap.appName} (${snap.packageName})")
-                appendLine("规则组：$title（${if (mode == "new") "新建" else if (group == null) "向已发布同名组追加" else "合并到自定义组"}）")
-                if (mode == "merge" && group == null) {
-                    appendLine("合并说明：该标题存在于 dist 完整订阅，但尚未写入 custom；本次仅新增同应用、同标题的自定义补充组，主订阅整合时按应用包名和组名归并。")
-                }
-                appendLine(if (coordinateMode) "模式：坐标强制点击；本次新增规则：1 条" else "已选择：${selectedNodes.size} 个控件；本次新增规则：${newRules.size} 条")
+                appendLine("规则组：$title（${if (mode == "new") "新建" else "合并到已有标题"}）")
+                appendLine("本次准备暂存：${staged.size} 条规则")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
                     val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                     val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
-                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${previewAnchorCheck.first}（快照唯一匹配）")
+                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${previewAnchorCheck.first}")
                     appendLine("动作：clickCenter + position；matchRoot=true")
-                    appendLine("注意：坐标点击仍依赖锚点节点触发；若应用完全不暴露任何可匹配节点，此规则无法自动触发。请在实机验证屏幕缩放及系统栏偏移。")
                 } else selectedNodes.forEachIndexed { index, node ->
                     val check = selectorChecks[node] ?: (node.toSelector() to 0)
                     appendLine("${index + 1}. ${node.displayName} · node ${node.id}")
                     appendLine("   选择器：${check.first}")
-                    appendLine("   快照内匹配数：${check.second}${if (check.second == 1) "（唯一）" else "（有歧义，建议人工检查）"}")
-                    appendLine("   坐标：${node.bounds ?: "无"}；父节点：${node.parentId ?: "未知"}；子节点：${node.childCount}")
+                    appendLine("   快照内匹配数：${check.second}")
                 }
                 appendLine("Activity：${snap.activityId.ifBlank { "未指定" }}")
-                if (!coordinateMode) appendLine("动作：click")
                 appendLine("快照：${snapshotUrl ?: "无"}")
-                if (duplicateSelections.isNotEmpty()) { appendLine(); appendLine("重复提示（仍允许提交，请确认）："); duplicateSelections.forEach { appendLine("• $it") } }
-                if (selectorChecks.values.any { it.second != 1 }) appendLine("注意：至少一个选择器在本快照中无法唯一匹配。请回到截图检查，避免误点。")
-                appendLine(); appendLine("安全检查：只修改 custom/gkd.json5；不改 dist 文件、订阅 ID、version 或 checkUpdateUrl。")
-                appendLine("快照内匹配测试不等于 GKD 实机运行测试；构建完成后仍需在 GKD 更新订阅并验证实际触发。")
-                appendLine("确认后一次性提交全部规则，并只触发一次主订阅构建。")
+                if (duplicateSelections.isNotEmpty()) {
+                    appendLine()
+                    appendLine("重复提示（加入暂存前请确认）：")
+                    duplicateSelections.forEach { appendLine("• $it") }
+                }
+                appendLine()
+                appendLine("加入暂存后可以继续导入其他应用快照；所有暂存规则将在最后统一检查并上传。")
+                appendLine("订阅 ID、version、checkUpdateUrl 不会被修改。")
             }
-            status = if (duplicateSelections.isEmpty()) "已生成 ${newRules.size} 条规则的批量预览，请检查后统一提交。"
-                else "已生成 ${newRules.size} 条规则的批量预览；部分选择器存在重复提示，请检查后决定是否提交。"
+            status = "已生成 ${staged.size} 条规则的暂存预览，请确认后加入暂存区。"
         } catch (t: Throwable) { error = t.message ?: "生成预览失败" }
     }
+    fun addCandidateToStaging() {
+        val candidate = stagedCandidate ?: run { error = "当前没有可暂存的规则"; return }
+        val existingFingerprints = stagedRules.map { "${it.appId}|${it.groupName}|${it.rule.get("matches")?.toString()}|${it.rule.get("action")?.toString()}" }.toSet()
+        val additions = candidate.filter { item ->
+            "${item.appId}|${item.groupName}|${item.rule.get("matches")?.toString()}|${item.rule.get("action")?.toString()}" !in existingFingerprints
+        }
+        if (additions.isEmpty()) {
+            error = "这些规则已在暂存区中，未重复添加。"
+            return
+        }
+        stagedRules = stagedRules + additions
+        StagingStore.save(context, stagedRules)
+        selectedStagedIds = emptySet()
+        stagedCandidate = null
+        preview = null
+        pendingText = null
+        status = "已加入暂存区：新增 ${additions.size} 条，当前共 ${stagedRules.size} 条规则。"
+    }
+
+    fun deleteStaged(ids: Set<String>) {
+        stagedRules = stagedRules.filterNot { it.id in ids }
+        selectedStagedIds = selectedStagedIds - ids
+        StagingStore.save(context, stagedRules)
+    }
+
     fun commitChanges() {
         val secret = token.trim()
-        val content = pendingText ?: run { error = "当前没有可提交的变更"; return }
+        if (stagedRules.isEmpty()) { error = "暂存区没有规则"; return }
+        val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val sha = contentSha ?: run { error = "缺少文件 SHA，请重新读取主订阅"; return }
         busy = true
         error = null
         scope.launch {
             try {
-                val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, content, sha) }
-                subscriptionText = content
+                val mergedContent = withContext(Dispatchers.Default) {
+                    val root = JsonParser.parseString(source).asJsonObject
+                    val apps = root.getAsJsonArray("apps") ?: JsonArray().also { root.add("apps", it) }
+                    stagedRules.forEach { item ->
+                        val app = apps.firstOrNull { it.asJsonObject.get("id")?.asString == item.appId }?.asJsonObject
+                            ?: JsonObject().apply {
+                                addProperty("id", item.appId)
+                                addProperty("name", item.appName)
+                                add("groups", JsonArray())
+                            }.also { apps.add(it) }
+                        val groups = app.getAsJsonArray("groups") ?: JsonArray().also { app.add("groups", it) }
+                        val group = if (item.mode == "merge") groups.firstOrNull {
+                            it.asJsonObject.get("name")?.asString == item.groupName
+                        }?.asJsonObject else null
+                        val target = group ?: JsonObject().apply {
+                            addProperty("name", item.groupName)
+                            addProperty("enable", true)
+                            addProperty("desc", "由 GKD 快照管理器依据用户导入的真实快照生成；提交前由用户确认。")
+                            if (item.activityId.isNotBlank()) addProperty("activityIds", item.activityId)
+                            add("rules", JsonArray())
+                        }
+                        val rules = target.getAsJsonArray("rules") ?: JsonArray().also { target.add("rules", it) }
+                        val candidate = item.rule.deepCopy()
+                        val matches = candidate.get("matches")?.toString()
+                        val action = candidate.get("action")?.asString ?: "click"
+                        val duplicate = rules.any { old ->
+                            old.isJsonObject &&
+                                old.asJsonObject.get("matches")?.toString() == matches &&
+                                (old.asJsonObject.get("action")?.asString ?: "click") == action
+                        }
+                        if (!duplicate) {
+                            val nextKey = (rules.mapNotNull { runCatching { it.asJsonObject.get("key")?.asInt }.getOrNull() }.maxOrNull() ?: -1) + 1
+                            candidate.addProperty("key", nextKey)
+                            rules.add(candidate)
+                        }
+                        if (group == null) groups.add(target)
+                        if (group != null && item.activityId.isNotBlank()) {
+                            val old = group.get("activityIds")
+                            val activities = linkedSetOf<String>()
+                            if (old != null && old.isJsonArray) old.asJsonArray.forEach { activities += it.asString }
+                            else if (old != null && !old.isJsonNull) activities += old.asString
+                            activities += item.activityId
+                            if (activities.size == 1) group.addProperty("activityIds", activities.first())
+                            else group.add("activityIds", JsonArray().apply { activities.forEach { add(it) } })
+                        }
+                    }
+                    GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n"
+                }
+                val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
+                subscriptionText = mergedContent
                 contentSha = null
-                pendingText = null
-                preview = "提交成功。变更已写入 $TARGET_PATH。\\n\\n正在跟踪主订阅构建进度。"
-                status = "GitHub 提交成功，正在等待主订阅构建。"
+                stagedRules = emptyList()
+                StagingStore.save(context, stagedRules)
+                selectedStagedIds = emptySet()
+                stagedCandidate = null
+                preview = "提交成功。所有暂存规则已写入 $TARGET_PATH。\n\n正在跟踪主订阅构建进度。"
+                status = "GitHub 提交成功，暂存区已清空，正在等待主订阅构建。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions…")
                 launch {
                     SubscriptionBuildMonitor.watch(commitSha, secret) { progress -> buildProgress = progress }
@@ -332,6 +394,7 @@ private fun SnapshotManagerScreen() {
             } finally { busy = false }
         }
     }
+
 
     MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
         Scaffold(topBar = { TopAppBar(title = { Text(if (showManager) "规则管理" else "规则添加", fontWeight = FontWeight.Bold) }, actions = { TextButton(onClick = { showManager = !showManager }) { Text(if (showManager) "规则添加" else "规则管理") } }) }) { padding ->
@@ -345,6 +408,59 @@ private fun SnapshotManagerScreen() {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item {
+                    Card {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("快照批次", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                TextButton(onClick = { showClearSnapshotConfirm = true }, enabled = snapshot != null && !busy) { Text("清理快照") }
+                            }
+                            Text(if (snapshot == null) "当前没有载入快照" else "当前快照：${snapshot?.appName} · ${snapshot?.packageName}", style = MaterialTheme.typography.bodySmall)
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("规则暂存区", fontWeight = FontWeight.Bold)
+                                    Text("${stagedRules.map { it.appId }.distinct().size} 个应用 · ${stagedRules.size} 条规则", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                TextButton(onClick = { showClearStagingConfirm = true }, enabled = stagedRules.isNotEmpty() && !busy) { Text("清空暂存") }
+                            }
+                            if (stagedRules.isNotEmpty()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        selectedStagedIds = if (selectedStagedIds.size == stagedRules.size) emptySet() else stagedRules.map { it.id }.toSet()
+                                    }, modifier = Modifier.weight(1f)) { Text(if (selectedStagedIds.size == stagedRules.size) "取消全选" else "全选") }
+                                    OutlinedButton(onClick = { deleteStaged(selectedStagedIds) }, enabled = selectedStagedIds.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("删除所选") }
+                                }
+                                stagedRules.groupBy { it.appId }.forEach { (appId, appRules) ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("${appRules.first().appName} · ${appRules.size} 条", fontWeight = FontWeight.SemiBold)
+                                            TextButton(onClick = { deleteStaged(appRules.map { it.id }.toSet()) }) { Text("删除此应用") }
+                                        }
+                                        appRules.forEach { item ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                                Checkbox(checked = item.id in selectedStagedIds, onCheckedChange = { checked ->
+                                                    selectedStagedIds = if (checked) selectedStagedIds + item.id else selectedStagedIds - item.id
+                                                }, enabled = !busy)
+                                                Column(Modifier.weight(1f).padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(item.groupName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                                    Text(item.rule.get("matches")?.toString()?.trim('"') ?: "无 matches", style = MaterialTheme.typography.bodySmall)
+                                                }
+                                                TextButton(onClick = { deleteStaged(setOf(item.id)) }, enabled = !busy) { Text("删除") }
+                                            }
+                                        }
+                                    }
+                                }
+                                Button(onClick = { commitChanges() }, enabled = !busy && subscriptionText != null && contentSha != null, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (busy) "正在上传…" else "统一检查并上传全部暂存规则（${stagedRules.size}）")
+                                }
+                                if (subscriptionText == null) Text("请先导入一个快照并读取主订阅，随后即可统一上传暂存规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            } else {
+                                Text("暂存区为空。每次选好规则后加入暂存，可清理快照继续处理下一个应用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
                 item {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -547,17 +663,54 @@ private fun SnapshotManagerScreen() {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("5. 检查并确认", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                 Text(text, style = MaterialTheme.typography.bodySmall)
-                                if (pendingText != null) {
-                                    Button(
-                                        onClick = { commitChanges() }, enabled = !busy,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text(if (busy) "正在提交…" else "确认并提交到 GitHub") }
+                                if (stagedCandidate != null) {
+                                    Button(onClick = { addCandidateToStaging() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                        Text("加入暂存区（${stagedCandidate?.size ?: 0} 条）")
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                buildProgress?.let { p ->
+                if (showClearSnapshotConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearSnapshotConfirm = false },
+                title = { Text("清理当前快照？") },
+                text = { Text("只清理当前快照、节点和预览数据；规则暂存区及主订阅内容不会受到影响。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        snapshot = null
+                        selectedNodeIds = emptySet()
+                        focusedNodeId = null
+                        coordinateMode = false
+                        coordinatePoint = null
+                        stagedCandidate = null
+                        preview = null
+                        pendingText = null
+                        showClearSnapshotConfirm = false
+                        status = "当前快照已清理；暂存区规则已保留，可以导入下一批快照。"
+                    }) { Text("确认清理") }
+                },
+                dismissButton = { TextButton(onClick = { showClearSnapshotConfirm = false }) { Text("取消") } }
+            )
+        }
+        if (showClearStagingConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearStagingConfirm = false },
+                title = { Text("清空全部暂存规则？") },
+                text = { Text("这只会删除本机暂存区中的规则，不会影响已经上传到主订阅的内容。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        stagedRules = emptyList()
+                        selectedStagedIds = emptySet()
+                        StagingStore.save(context, stagedRules)
+                        showClearStagingConfirm = false
+                    }) { Text("清空暂存") }
+                },
+                dismissButton = { TextButton(onClick = { showClearStagingConfirm = false }) { Text("取消") } }
+            )
+        }
+        buildProgress?.let { p ->
                     item {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
