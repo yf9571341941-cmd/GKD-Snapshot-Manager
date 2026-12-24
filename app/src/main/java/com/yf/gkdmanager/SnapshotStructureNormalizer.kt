@@ -144,17 +144,19 @@ internal object SnapshotStructureNormalizer {
 
         val appInfo = root.getAsJsonObject("appInfo") ?: root.getAsJsonObject("app")
         val packageName = firstString(root, listOf("appId", "packageName", "package", "applicationId"))
+            ?: findNestedString(root, listOf("appId", "packageName", "package", "applicationId"))
             ?: appInfo?.let { firstString(it, listOf("id", "packageName", "package", "appId")) }
             ?: ""
-        val appName = firstString(root, listOf("appName", "name"))
+        val appName = firstString(root, listOf("appName"))
             ?: appInfo?.let { firstString(it, listOf("name", "appName", "label")) }
+            ?: findNestedString(root, listOf("appName", "name", "label"))
             ?: packageName
         if (packageName.isBlank()) warnings += "快照未提供应用包名；节点结构已识别，但不能安全生成订阅规则。"
-
         return NormalizedSnapshotStructure(
             packageName = packageName,
             appName = appName.ifBlank { packageName },
-            activityId = firstString(root, listOf("activityId", "activity", "currentActivity")) ?: "",
+            activityId = firstString(root, listOf("activityId", "activity", "currentActivity"))
+                ?: findNestedString(root, listOf("activityId", "activity", "currentActivity")) ?: "",
             snapshotId = firstString(root, listOf("snapshotId", "id", "uuid")),
             nodes = safeNodes,
             warnings = warnings.distinct()
@@ -232,6 +234,19 @@ internal object SnapshotStructureNormalizer {
     private fun firstString(obj: JsonObject, keys: List<String>): String? =
         keys.firstNotNullOfOrNull { obj.get(it)?.takeUnless { v -> v.isJsonNull }?.let(::scalarString)?.takeIf { s -> s.isNotBlank() } }
 
+    private fun findNestedString(root: JsonObject, keys: List<String>, depth: Int = 0): String? {
+        if (depth > 4) return null
+        val direct = firstString(root, keys)
+        if (direct != null) return direct
+        for (key in listOf("data", "snapshot", "appInfo", "app", "result", "metadata")) {
+            val child = root.get(key)
+            if (child != null && child.isJsonObject) {
+                val found = findNestedString(child.asJsonObject, keys, depth + 1)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
     private fun normalizedIdAt(index: Int, rawIds: List<String>, idToInt: Map<String, Int>, used: MutableSet<Int>): Int {
         val candidate = index + 1
         if (candidate !in used) { used += candidate; return candidate }
