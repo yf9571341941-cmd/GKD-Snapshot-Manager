@@ -11,10 +11,12 @@ object TextLinkedRuleBuilder {
         var depth = 0
         while (parent != null && depth++ < 12) {
             if (parent.clickable && parent.visible && parent.enabled) {
-                val check = snapshot.selectorChecks[parent.id]
-                if (check != null && check.second == 1 && check.first.contains("[clickable=true]")) {
+                val parentSelector = parent.selectorCandidates().firstOrNull { candidate ->
+                    candidate.contains("[clickable=true]") && snapshot.allNodes.count { it.selectorCandidates().contains(candidate) } == 1
+                }
+                if (parentSelector != null) {
                     val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
-                    val selector = check.first + " >n [" + attr + "=\"" + escaped + "\"]"
+                    val selector = parentSelector + " >n [" + attr + "=\"" + escaped + "\"]"
                     val relatedCount = snapshot.allNodes.count { candidate ->
                         val sameValue = if (attr == "text") candidate.text == value else candidate.desc == value
                         if (!sameValue) false else {
