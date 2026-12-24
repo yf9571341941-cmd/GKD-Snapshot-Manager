@@ -112,4 +112,23 @@ class SnapshotStructureNormalizerTest {
         assertTrue(result.packageName.isBlank())
         assertTrue(result.warnings.any { it.contains("应用包名") })
     }
+
+    @Test
+    fun treatsMinusOneParentReferenceAsRootInsteadOfBrokenLink() {
+        val root = JsonParser.parseString(
+            """{
+              "appId":"example.root",
+              "nodes":[
+                {"id":0,"pid":-1,"name":"android.view.ViewGroup","clickable":true},
+                {"id":1,"pid":0,"name":"android.widget.TextView","text":"child"}
+              ]
+            }"""
+        ).asJsonObject
+
+        val result = SnapshotStructureNormalizer.normalize(root)
+        assertNull(result.nodes.first { it.id == 0 }.parentId)
+        assertEquals(0, result.nodes.first { it.id == 1 }.parentId)
+        assertFalse(result.warnings.any { it.contains("父节点引用") })
+    }
+
 }
