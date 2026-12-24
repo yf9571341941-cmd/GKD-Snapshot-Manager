@@ -33,84 +33,78 @@ internal object RuleHealthChecker {
         val apps = root.getAsJsonArray("apps") ?: JsonArray()
         val issues = mutableListOf<RuleHealthIssue>()
         var checked = 0
-        apps.forEach { appElement ->
-            if (!appElement.isJsonObject) return@forEach
+        apps.forEach appLoop@{ appElement ->
+            if (!appElement.isJsonObject) return@appLoop
             val app = appElement.asJsonObject
             val appId = app.get("id")?.asString ?: app.get("name")?.asString ?: "未知应用"
-            if (appIdFilter != null && appId != appIdFilter) return@forEach
+            if (appIdFilter != null && appId != appIdFilter) return@appLoop
             val groups = app.getAsJsonArray("groups") ?: JsonArray()
-            val allRules = groups.flatMap { groupElement ->
-                if (!groupElement.isJsonObject) emptyList()
-                else {
-                    val group = groupElement.asJsonObject
-                    val groupName = group.get("name")?.asString ?: "未命名规则组"
-                    (group.getAsJsonArray("rules") ?: JsonArray()).mapNotNull { element ->
-                        if (element.isJsonObject) groupName to element.asJsonObject else null
-                    }
+            groups.forEach groupLoop@{ groupElement ->
+                if (!groupElement.isJsonObject) return@groupLoop
+                val group = groupElement.asJsonObject
+                val groupName = group.get("name")?.asString ?: "未命名规则组"
+                val rules = (group.getAsJsonArray("rules") ?: JsonArray()).mapNotNull { element ->
+                    if (element.isJsonObject) element.asJsonObject else null
                 }
-            }
-            val keys = allRules.mapNotNull { (_, rule) ->
-                rule.get("key")?.let { key -> runCatching { key.asInt }.getOrNull() }
-            }.toSet()
-            val duplicateKeys = allRules.mapNotNull { (_, rule) ->
-                rule.get("key")?.let { key -> runCatching { key.asInt }.getOrNull() }
-            }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
-            duplicateKeys.forEach { duplicateKey ->
-                val locations = allRules.filter { (_, rule) ->
-                    rule.get("key")?.let { runCatching { it.asInt }.getOrNull() } == duplicateKey
-                }.map { (groupName, _) -> groupName }.distinct()
-                val duplicateCount = allRules.count { (_, rule) ->
-                    rule.get("key")?.let { runCatching { it.asInt }.getOrNull() } == duplicateKey
+                // GKD rule.key and preKeys are scoped to the current group's rule list.
+                // Equal rule keys in different groups are valid and must not be reported.
+                val keyCounts = rules.mapNotNull { rule ->
+                    rule.get("key")?.let { runCatching { it.asInt }.getOrNull() }
+                }.groupingBy { it }.eachCount()
+                val keys = keyCounts.keys
+                keyCounts.filterValues { it > 1 }.forEach { (duplicateKey, count) ->
+                    val location = "$appId · $groupName · Key $duplicateKey"
+                    issues += RuleHealthIssue(
+                        level = "错误",
+                        location = location,
+                        message = "同一规则组内存在重复 Key，涉及 $count 条规则。",
+                        appId = appId,
+                        groupName = groupName,
+                        key = duplicateKey
+                    )
                 }
-                issues += RuleHealthIssue(
-                    level = "错误",
-                    location = "$appId · Key $duplicateKey",
-                    message = "同一应用内存在重复 Key，涉及 $duplicateCount 条规则（${locations.joinToString("、")}）。",
-                    appId = appId,
-                    key = duplicateKey
-                )
-            }
-            allRules.forEachIndexed { index, (groupName, rule) ->
-                checked++
-                val key = rule.get("key")?.let { runCatching { it.asInt }.getOrNull() }
-                val location = "$appId · $groupName · 规则 ${index + 1}" + (key?.let { " · Key $it" } ?: "")
-                listOf("matches", "anyMatches", "excludeMatches", "allMatches").forEach { field ->
-                    if (!rule.has(field)) return@forEach
-                    val selectors = mutableListOf<String>()
-                    collectStrings(rule.get(field), selectors)
-                    if (selectors.isEmpty()) {
-                        issues += RuleHealthIssue("错误", location, "$field 不是有效的字符串或字符串数组。", appId = appId, groupName = groupName, key = key)
-                    }
-                    if (selectors.any { it.isBlank() }) {
-                        issues += RuleHealthIssue("错误", location, "$field 中存在空选择器。", appId = appId, groupName = groupName, key = key)
-                    }
-                    if (selectors.any { boundsPattern.containsMatchIn(it) }) {
-                        val repaired = rule.deepCopy()
-                        listOf("matches", "anyMatches", "allMatches", "excludeMatches").forEach { selectorField ->
-                            if (repaired.has(selectorField)) repaired.add(selectorField, repairSelectorValue(repaired.get(selectorField)))
+                rules.forEachIndexed ruleLoop@{ index, rule ->
+                    checked++
+                    val key = rule.get("key")?.let { runCatching { it.asInt }.getOrNull() }
+                    val location = "$appId · $groupName · 规则 ${index + 1}" + (key?.let { " · Key $it" } ?: "")
+                    listOf("matches", "anyMatches", "excludeMatches", "allMatches").forEach fieldLoop@{ field ->
+                        if (!rule.has(field)) return@fieldLoop
+                        val selectors = mutableListOf<String>()
+                        collectStrings(rule.get(field), selectors)
+                        if (selectors.isEmpty()) {
+                            issues += RuleHealthIssue("错误", location, "$field 不是有效的字符串或字符串数组。", appId = appId, groupName = groupName, key = key)
                         }
-                        issues += RuleHealthIssue(
-                            level = "错误",
-                            location = location,
-                            message = "发现 GKD 不支持的 [bounds=...] 属性格式（$field）。",
-                            repairable = true,
-                            appId = appId,
-                            groupName = groupName,
-                            key = key,
-                            fingerprint = rmFingerprint(rule),
-                            repairedFingerprint = rmFingerprint(repaired)
-                        )
+                        if (selectors.any { it.isBlank() }) {
+                            issues += RuleHealthIssue("错误", location, "$field 中存在空选择器。", appId = appId, groupName = groupName, key = key)
+                        }
+                        if (selectors.any { boundsPattern.containsMatchIn(it) }) {
+                            val repaired = rule.deepCopy()
+                            listOf("matches", "anyMatches", "allMatches", "excludeMatches").forEach { selectorField ->
+                                if (repaired.has(selectorField)) repaired.add(selectorField, repairSelectorValue(repaired.get(selectorField)))
+                            }
+                            issues += RuleHealthIssue(
+                                level = "错误",
+                                location = location,
+                                message = "发现 GKD 不支持的 [bounds=...] 属性格式（$field）。",
+                                repairable = true,
+                                appId = appId,
+                                groupName = groupName,
+                                key = key,
+                                fingerprint = rmFingerprint(rule),
+                                repairedFingerprint = rmFingerprint(repaired)
+                            )
+                        }
                     }
-                }
-                val preKeys = rule.get("preKeys")
-                if (preKeys != null) {
-                    val refs = if (preKeys.isJsonArray) preKeys.asJsonArray.mapNotNull { runCatching { it.asInt }.getOrNull() }
-                        else listOfNotNull(runCatching { preKeys.asInt }.getOrNull())
-                    refs.filterNot { it in keys }.forEach { missing ->
-                        issues += RuleHealthIssue(
-                            "错误", location, "preKeys 引用了不存在的 Key：$missing。",
-                            appId = appId, groupName = groupName, key = key
-                        )
+                    val preKeys = rule.get("preKeys")
+                    if (preKeys != null) {
+                        val refs = if (preKeys.isJsonArray) preKeys.asJsonArray.mapNotNull { runCatching { it.asInt }.getOrNull() }
+                            else listOfNotNull(runCatching { preKeys.asInt }.getOrNull())
+                        refs.filterNot { it in keys }.forEach { missing ->
+                            issues += RuleHealthIssue(
+                                "错误", location, "preKeys 引用了当前规则组中不存在的 Key：$missing。",
+                                appId = appId, groupName = groupName, key = key
+                            )
+                        }
                     }
                 }
             }
@@ -136,11 +130,7 @@ internal object RuleHealthChecker {
     }
 
     fun repairKnownBounds(source: String): String = boundsPattern.replace(source) { match ->
-        val left = match.groupValues[1]
-        val top = match.groupValues[2]
-        val right = match.groupValues[3]
-        val bottom = match.groupValues[4]
-        "[left=$left][top=$top][right=$right][bottom=$bottom]"
+        "[left=${match.groupValues[1]}][top=${match.groupValues[2]}][right=${match.groupValues[3]}][bottom=${match.groupValues[4]}]"
     }
 
     fun diffSummary(before: String, after: String): String {

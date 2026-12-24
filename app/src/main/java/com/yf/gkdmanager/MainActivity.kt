@@ -198,14 +198,26 @@ private fun SnapshotManagerScreen() {
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
             val selectorChecks = selectedNodes.associateWith { snap.selectorChecks[it.id] ?: (it.toSelector() to 0) }
+            if (!coordinateMode) {
+                val ambiguous = selectorChecks.filterValues { it.second != 1 }
+                if (ambiguous.isNotEmpty()) {
+                    error = "有 ${ambiguous.size} 个所选控件无法生成唯一选择器。请展开节点详情，改选具有唯一 ID/文本/描述的节点，或尝试坐标模式；为避免误点击，当前禁止提交。"
+                    return
+                }
+            }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
                 val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
+                val anchorCheck = anchor.bestSelector(snap.allNodes)
+                if (anchorCheck.second != 1) {
+                    error = "坐标规则的触发锚点也无法唯一匹配（${anchorCheck.second} 个）。请选择具有唯一属性的节点后再使用坐标模式。"
+                    return
+                }
                 val px = (point.x * 10000f).toInt() / 10000f
                 val py = (point.y * 10000f).toInt() / 10000f
                 listOf(JsonObject().apply {
-                    addProperty("matches", anchor.toSelector())
+                    addProperty("matches", anchorCheck.first)
                     addProperty("matchRoot", true)
                     addProperty("action", "clickCenter")
                     add("position", JsonObject().apply {
@@ -272,8 +284,9 @@ private fun SnapshotManagerScreen() {
                     val point = requireNotNull(coordinatePoint)
                     val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
+                    val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
-                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${anchor.toSelector()}")
+                    appendLine("触发锚点：${anchor.className} · node ${anchor.id}；选择器：${previewAnchorCheck.first}（快照唯一匹配）")
                     appendLine("动作：clickCenter + position；matchRoot=true")
                     appendLine("注意：坐标点击仍依赖锚点节点触发；若应用完全不暴露任何可匹配节点，此规则无法自动触发。请在实机验证屏幕缩放及系统栏偏移。")
                 } else selectedNodes.forEachIndexed { index, node ->

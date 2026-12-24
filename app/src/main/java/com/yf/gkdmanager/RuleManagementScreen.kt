@@ -765,7 +765,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                         Text(issue.message, style = MaterialTheme.typography.bodySmall)
                                     }
                                     if (issue.appId == appId) {
-                                        val duplicateRules = rules.filter { it.key == issue.key.toString() }
+                                        val duplicateRules = rules.filter { it.group == issue.groupName && it.key == issue.key.toString() }
                                         TextButton(onClick = {
                                             tapFeedback()
                                             selectedRuleIds = selectedRuleIds + duplicateRules.map { "${it.group}|${it.fingerprint}" }
