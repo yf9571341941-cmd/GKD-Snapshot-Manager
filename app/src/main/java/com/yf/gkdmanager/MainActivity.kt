@@ -194,7 +194,7 @@ private fun SnapshotManagerScreen() {
             }?.asJsonObject else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
-            val selectorChecks = selectedNodes.associateWith { it.bestSelector(snap.allNodes) }
+            val selectorChecks = selectedNodes.associateWith { snap.selectorChecks[it.id] ?: (it.toSelector() to 0) }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
                 val anchor = snap.nodes.firstOrNull() ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
@@ -212,7 +212,7 @@ private fun SnapshotManagerScreen() {
                     if (snapshotUrl != null) addProperty("snapshotUrls", snapshotUrl)
                 })
             } else selectedNodes.map { node ->
-                val matches = selectorChecks[node]?.first ?: node.toSelector()
+                val matches = selectorChecks[node]?.first ?: snap.selectorChecks[node.id]?.first ?: node.toSelector()
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
                     val g = ge.asJsonObject; val activity = g.get("activityIds")
                     val activityMatches = snap.activityId.isBlank() || activity == null || activity.isJsonNull ||
@@ -367,7 +367,8 @@ private fun SnapshotManagerScreen() {
                             onFocusedNodeChange = { focusedNodeId = it },
                             coordinateMode = coordinateMode,
                             coordinatePoint = coordinatePoint,
-                            onCoordinateChange = { coordinatePoint = it }
+                            onCoordinateChange = { coordinatePoint = it },
+                            selectorChecks = snap.selectorChecks
                         )
                     }
                     item {
@@ -410,7 +411,7 @@ private fun SnapshotManagerScreen() {
                                 if (!node.text.isNullOrBlank()) Text("文本：${node.text}", style = MaterialTheme.typography.bodySmall)
                                 Text("坐标：${node.bounds ?: "快照未提供"}", style = MaterialTheme.typography.bodySmall)
                                 Text("父节点：${node.parentId ?: "未知"} · 子节点：${node.childCount} · 长按：${node.longClickable} · 可用：${node.enabled}", style = MaterialTheme.typography.bodySmall)
-                                val selectorCheck = node.bestSelector(snap.allNodes)
+                                val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
                                 Text("推荐选择器：${selectorCheck.first}", style = MaterialTheme.typography.labelSmall)
                                 Text("快照内匹配：${selectorCheck.second} 个${if (selectorCheck.second == 1) "（唯一）" else "（有歧义）"}", style = MaterialTheme.typography.labelSmall,
                                     color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
