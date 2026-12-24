@@ -120,7 +120,7 @@ internal object ArkResponsesClient {
                 addProperty("contextNodeCount", compactNodes.size())
                 add("nodes", compactNodes)
             }
-            prompt = "$prefix\n节点数据：$compact\n上下文已按相关性缩减；只依据保留节点判断，不足时明确说明。"
+            prompt = "$prefix\n节点数据：$compact\n请只输出合法 JSON 对象，顶层包含 analysis 字符串和 recommendations 数组；每个数组元素包含 targetNodeId 整数、clickableAncestorId 整数、reason 字符串。仅推荐上下文中真实存在且位于目标祖先链上的可点击节点；不得编造 ID，不确定时不推荐。"
         }
         return request(apiKey, prompt)
     }
