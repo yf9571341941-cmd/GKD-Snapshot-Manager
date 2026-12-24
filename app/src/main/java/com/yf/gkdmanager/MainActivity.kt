@@ -1082,13 +1082,16 @@ private fun SnapshotManagerScreen() {
                                 Text(groupSourceNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(mode == "new", { mode = "new" }); Text("新建独立标题")
-                                    if (safeMergeTitles.isNotEmpty()) {
-                                        Spacer(Modifier.width(14.dp))
-                                        RadioButton(mode == "merge", { mode = "merge" }, enabled = safeMergeTitles.isNotEmpty()); Text("添加到已有标题组")
-                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    RadioButton(
+                                        selected = mode == "merge",
+                                        onClick = { if (safeMergeTitles.isNotEmpty()) mode = "merge" },
+                                        enabled = safeMergeTitles.isNotEmpty()
+                                    )
+                                    Text("添加到已有标题组")
                                 }
                                 Text(
-                                    if (mergeTitleBusy) "正在审核可合并标题组…" else mergeTitleStatus,
+                                    if (mergeTitleBusy) "正在审核可添加标题组…" else mergeTitleStatus,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (safeMergeTitles.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                                 )
