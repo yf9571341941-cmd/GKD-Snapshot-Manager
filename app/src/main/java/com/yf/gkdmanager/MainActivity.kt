@@ -196,6 +196,7 @@ private fun SnapshotManagerScreen() {
         }
         if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
+        if (coordinateMode && selectedNodeIds.isEmpty()) { error = "坐标位置没有命中可用节点，请点击控件内部后再生成规则。"; return }
         if (coordinateMode && snap.allNodes.isEmpty()) { error = "该快照没有任何可匹配的无障碍节点。GKD 坐标动作仍需要一个规则匹配节点作为触发条件，当前无法生成可靠的自动触发规则。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
@@ -230,7 +231,7 @@ private fun SnapshotManagerScreen() {
             }
             val newRules = if (coordinateMode) {
                 val point = requireNotNull(coordinatePoint)
-                val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: throw IllegalArgumentException("坐标位置没有对应的已选节点，请重新点选。")
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                 val anchorCheck = anchor.bestSelector(snap.allNodes)
                 if (anchorCheck.second != 1) {
@@ -293,7 +294,7 @@ private fun SnapshotManagerScreen() {
                 appendLine("本次准备暂存：${staged.size} 条规则")
                 if (coordinateMode) {
                     val point = requireNotNull(coordinatePoint)
-                    val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: snap.allNodes.firstOrNull { it.clickable && it.visible } ?: snap.allNodes.firstOrNull { it.selectorCandidates().isNotEmpty() }
+                    val anchor = snap.allNodes.firstOrNull { it.id in selectedNodeIds } ?: throw IllegalArgumentException("坐标位置没有对应的已选节点，请重新点选。")
                     ?: throw IllegalArgumentException("快照中没有可用的触发锚点节点，无法生成坐标规则")
                     val previewAnchorCheck = anchor.bestSelector(snap.allNodes)
                     appendLine("屏幕坐标比例：X=${(point.x * 10000f).toInt() / 10000f}，Y=${(point.y * 10000f).toInt() / 10000f}")
@@ -730,7 +731,7 @@ private fun SnapshotManagerScreen() {
                                 }
                                 Button(
                                     onClick = { buildPreview() },
-                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && snapshot?.allNodes?.isNotEmpty() == true else selectedNodeIds.isNotEmpty()) &&
+                                    enabled = !busy && snapshot != null && (if (coordinateMode) coordinatePoint != null && selectedNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || groupNames.isNotEmpty()),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (coordinateMode) "生成坐标点击规则预览" else if (selectedNodeIds.size > 1) "生成批量预览（${selectedNodeIds.size} 条）" else "生成修改预览") }
