@@ -510,7 +510,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             try {
                 val integrity = RuleManagementIntegrity.validate(configText, nameOverridesText, body)
                 if (!integrity.valid) throw IllegalStateException(
-                    "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\\n") { "• $it" }
+                    "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\n") { "• $it" }
                 )
                 val latest = withContext(Dispatchers.IO) { RMApi.readMergeConfig(secret.trim()) }
                 if (latest.second != mergeOpsSha) throw IllegalStateException("合并配置已被其他操作更新，请重新读取后再操作。")
@@ -647,7 +647,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
             return
         }
         val assessment = rmAssessGroupMerge(items.map { it.raw }, groups.map { it.raw })
-        if (!assessment.compatible) { error = assessment.reasons.joinToString("\\n"); return }
+        if (!assessment.compatible) { error = assessment.reasons.joinToString("\n"); return }
         groupMergePending = items
         groupMergeTarget = items.first().originalName
         mergeAssessment = assessment
@@ -711,7 +711,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                                 try {
                                     val integrity = RuleManagementIntegrity.validate(configText, body, mergeOpsText)
                                     if (!integrity.valid) throw IllegalStateException(
-                                        "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\\n") { "• $it" }
+                                        "提交前配置完整性检查未通过：\\n" + integrity.errors.joinToString("\n") { "• $it" }
                                     )
                                     val latest = withContext(Dispatchers.IO) { RMApi.readNameConfig(secret.trim()) }
                                     if (latest.second != nameOverridesSha) throw IllegalStateException("改名配置已被其他操作更新，请重新读取后再操作。")
@@ -737,7 +737,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("风险：${mergeAssessment?.risk ?: "未知"}")
-                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text(mergeAssessment?.reasons?.joinToString("\n").orEmpty())
                         Text("所选规则组：${groupMergePending.joinToString("、") { it.name }}")
                         OutlinedTextField(value = groupMergeTarget, onValueChange = { groupMergeTarget = it }, label = { Text("合并后的规则组名称") }, singleLine = true)
                     }
@@ -771,7 +771,7 @@ internal fun RuleManagementScreen(token: String, onTokenChange: (String) -> Unit
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("风险：${mergeAssessment?.risk ?: "未知"}")
-                        Text(mergeAssessment?.reasons?.joinToString("\\n").orEmpty())
+                        Text(mergeAssessment?.reasons?.joinToString("\n").orEmpty())
                         Text("合并后会将多个简单 matches 选择器转换为 anyMatches（OR）；不兼容规则已禁止提交。")
                     }
                 },
