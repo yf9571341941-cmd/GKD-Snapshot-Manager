@@ -19,8 +19,7 @@ internal data class RuleHealthReport(
 }
 
 internal object RuleHealthChecker {
-    private val boundsPattern = Regex("""\\[bounds\\s*=\\s*\\?["'](-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\?["']\\]""")
-    private val boundsPattern = Regex("""\[bounds\s*=\s*\\?["'](-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\\?["']\]""")
+    private val boundsPattern = Regex("""\\?\[bounds\s*=\s*\\?["'](-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\\?["']\]""")
     fun inspect(source: String): RuleHealthReport {
         val root = JsonParser.parseString(source).asJsonObject
         val apps = root.getAsJsonArray("apps") ?: JsonArray()
@@ -42,7 +41,7 @@ internal object RuleHealthChecker {
             allRules.forEachIndexed { index, rule ->
                 checked++
                 val key = rule.get("key")?.let { runCatching { it.asInt }.getOrNull() }
-                                val location = "$appId · 规则 ${index + 1}" + (key?.let { " · Key $it" } ?: "")
+                val location = "$appId · 规则 ${index + 1}" + (key?.let { " · Key $it" } ?: "")
                 if (key != null && !seenKeys.add(key)) {
                     issues += RuleHealthIssue("错误", location, "同一应用内存在重复 Key。")
                 }
