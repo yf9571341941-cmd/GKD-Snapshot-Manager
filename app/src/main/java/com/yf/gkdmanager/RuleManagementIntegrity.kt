@@ -334,6 +334,12 @@ internal object RuleManagementIntegrity {
                             it.asJsonObject.get("groupName")?.asString == name
                     }
                 }) errors += "$label 仍引用已永久删除的源规则组"
+                if (app != null && sourceNames.any { name ->
+                    overrideItems.any { override ->
+                        override.isJsonObject && override.asJsonObject.get("appId")?.asString == app &&
+                            override.asJsonObject.get("originalName")?.asString == name
+                    }
+                }) errors += "$label 的源规则组仍有改名记录；请先恢复源组原名称后再合并"
             }
             if (app != null && target != null && app in deletedApps) errors += "$label 指向已永久删除的应用"
         }
