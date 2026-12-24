@@ -187,7 +187,7 @@ object SnapshotParser {
                 )
             }.getOrNull()
         }.orEmpty()
-        val selectable = allNodes.filter { it.clickable && it.visible }
+        val selectable = allNodes.filter { it.visible && (it.clickable || !it.text.isNullOrBlank() || !it.desc.isNullOrBlank()) }
         if (screenshotBytes == null) warnings += "压缩包中未找到截图图片；仍可使用下方控件列表选择。"
         val bitmap = screenshotBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         if (screenshotBytes != null && bitmap == null) warnings += "截图图片无法解码；仍可使用控件列表选择。"
