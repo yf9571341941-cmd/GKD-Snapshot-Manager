@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -33,9 +34,19 @@ internal fun SnapshotVisualPicker(
     onFocusedNodeChange: (Int?) -> Unit = {},
     coordinateMode: Boolean = false,
     coordinatePoint: CoordinatePoint? = null,
-    onCoordinateChange: (CoordinatePoint) -> Unit = {}
+    onCoordinateChange: (CoordinatePoint) -> Unit = {},
+    selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks
 ) {
     val bitmap = snapshot.screenshot
+    val labelPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 12f
+            isFakeBoldText = true
+            setShadowLayer(3f, 1f, 1f, android.graphics.Color.BLACK)
+        }
+    }
+    val denseSnapshot = snapshot.nodes.size > 160
+    val veryDenseSnapshot = snapshot.nodes.size > 320
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (coordinateMode) "坐标点选" else "可视化控件选择", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -80,13 +91,14 @@ internal fun SnapshotVisualPicker(
                 ) {
                     if (!coordinateMode) {
                         snapshot.nodes.forEach { node ->
+                            val selected = node.id in selectedNodeIds
+                            val focused = node.id == focusedNodeId
+                            if (veryDenseSnapshot && !selected && !focused) return@forEach
                             val b = node.bounds ?: return@forEach
                             val left = b.left.toFloat() / bitmap.width * size.width
                             val top = b.top.toFloat() / bitmap.height * size.height
                             val right = b.right.toFloat() / bitmap.width * size.width
                             val bottom = b.bottom.toFloat() / bitmap.height * size.height
-                            val selected = node.id in selectedNodeIds
-                            val focused = node.id == focusedNodeId
                             val rectSize = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f))
                             if (selected) drawRect(Color(0x5530BFAF), Offset(left, top), rectSize)
                             else drawRect(Color(0x66FFFFFF), Offset(left, top), rectSize, style = Stroke(1.5f))
@@ -94,13 +106,10 @@ internal fun SnapshotVisualPicker(
                                 drawRect(Color(0x66FF9800), Offset(left, top), rectSize)
                                 drawRect(Color(0xFFFF9800), Offset(left, top), rectSize, style = Stroke(6f))
                             } else if (selected) drawRect(Color(0xFF00A99D), Offset(left, top), rectSize, style = Stroke(4f))
-                            val paint = Paint().apply {
-                                color = if (selected) android.graphics.Color.rgb(0, 120, 110) else android.graphics.Color.WHITE
-                                textSize = 12f
-                                isFakeBoldText = true
-                                setShadowLayer(3f, 1f, 1f, android.graphics.Color.BLACK)
+                            if (!denseSnapshot || selected || focused) {
+                                labelPaint.color = if (selected) android.graphics.Color.rgb(0, 120, 110) else android.graphics.Color.WHITE
+                                drawContext.canvas.nativeCanvas.drawText("N${node.id}", left + 3f, (top + 15f).coerceAtMost(size.height - 2f), labelPaint)
                             }
-                            drawContext.canvas.nativeCanvas.drawText("N${node.id}", left + 3f, (top + 15f).coerceAtMost(size.height - 2f), paint)
                         }
                     } else {
                         coordinatePoint?.let { point ->
@@ -134,7 +143,7 @@ internal fun SnapshotVisualPicker(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("已选中 ${selected.size} 个控件", style = MaterialTheme.typography.titleMedium)
                         selected.forEach { node ->
-                            val best = node.bestSelector(snapshot.allNodes)
+                            val best = selectorChecks[node.id] ?: (node.toSelector() to 0)
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("${node.displayName} · node ${node.id}", style = MaterialTheme.typography.bodyMedium)
                                 Text("类型：${node.className}", style = MaterialTheme.typography.bodySmall)
