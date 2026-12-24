@@ -71,11 +71,11 @@ internal object GkdRuleCertification {
                             else -> body.contains("rules", true) && body.contains("RawAppGroup", true)
                         }
                         if (markerPresent) sources += label
-                        else errors += "GKD 官方$label页面内容异常，无法确认规范版本"
+                        else errors += "GKD 官方${label}页面内容异常，无法确认规范版本"
                     }
                 }
             } catch (t: Throwable) {
-                errors += "连接 GKD 官方$label失败：${t.message ?: "网络异常"}"
+                errors += "连接 GKD 官方${label}失败：${t.message ?: "网络异常"}"
             }
         }
 
