@@ -46,7 +46,7 @@ internal fun SnapshotVisualPicker(
     coordinateAnchorNodeId: Int? = null,
     selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks,
     screenshotOcrMode: Boolean = false,
-    onOcrTextRecognized: (String) -> Unit = {}
+    onOcrTextRecognized: (String, Float, Float) -> Unit = {}
 ) {
     val bitmap = snapshot.screenshot
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
@@ -102,10 +102,13 @@ internal fun SnapshotVisualPicker(
                                         if (hit != null) {
                                             ocrBounds = hit.boundingBox?.let { Rect(it) }
                                             ocrStatus = "识别到：${hit.text}"
-                                            currentOnOcrTextRecognized(hit.text)
+                                            val box = hit.boundingBox
+                                            val centerX = box?.centerX()?.toFloat()?.div(bitmap.width)?.coerceIn(0f, 1f) ?: (px / bitmap.width).coerceIn(0f, 1f)
+                                            val centerY = box?.centerY()?.toFloat()?.div(bitmap.height)?.coerceIn(0f, 1f) ?: (py / bitmap.height).coerceIn(0f, 1f)
+                                            currentOnOcrTextRecognized(hit.text, centerX, centerY)
                                         } else {
                                             ocrStatus = "点击位置未识别到文字，请点文字区域中央。"
-                                            currentOnOcrTextRecognized("")
+                                            currentOnOcrTextRecognized("", (px / bitmap.width).coerceIn(0f, 1f), (py / bitmap.height).coerceIn(0f, 1f))
                                         }
                                     }
                                     .addOnFailureListener { failure ->
