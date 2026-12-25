@@ -34,8 +34,8 @@ internal object SubscriptionBuildMonitor {
             try {
                 val run = withContext(Dispatchers.IO) { findRun(commitSha, token) }
                 if (run == null) {
-                    if (attempt >= 18) {
-                        onProgress(SubscriptionBuildProgress("未检测到构建任务", "已等待约 90 秒，仍未找到包含本次提交的主订阅构建。自动 push 触发不需要 Actions: write；请检查 Actions: read 权限和仓库工作流状态。不会再调用需要额外写权限的手动触发接口。", null, null, true, false))
+                    if (attempt >= 36) {
+                        onProgress(SubscriptionBuildProgress("未检测到构建任务", "已等待约 3 分钟，仍未找到包含本次提交的主订阅构建。自动 push 触发不需要 Actions: write；请检查 Actions: read 权限和仓库工作流状态。不会再调用需要额外写权限的手动触发接口。", null, null, true, false))
                         return
                     }
                     onProgress(SubscriptionBuildProgress("等待构建启动", "正在查找本次提交对应的工作流；同时兼容后续提交触发、但内容已包含本次规则的构建…"))
@@ -112,7 +112,7 @@ internal object SubscriptionBuildMonitor {
                 if (!response.isSuccessful) return@use false
                 val root = org.json.JSONObject(response.body?.string().orEmpty())
                 val apps = root.optJSONArray("apps") ?: return@use false
-                if (expected.isEmpty()) return@use apps.length() >= 0
+                if (expected.isEmpty()) return@use false
                 expected.all { item ->
                     var found = false
                     for (i in 0 until apps.length()) {
@@ -145,7 +145,7 @@ internal object SubscriptionBuildMonitor {
 
         // A later push may start the build after the rule commit. Accept it only when
         // GitHub confirms that its head contains the submitted commit.
-        for (run in candidates) {
+        for (run in candidates.take(5)) {
             val headSha = run.optString("head_sha")
             if (headSha.isBlank() || headSha == commitSha) continue
             val relation = runCatching { compareCommits(commitSha, headSha, token) }.getOrNull() ?: continue
