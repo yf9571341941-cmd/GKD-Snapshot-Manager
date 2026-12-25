@@ -240,6 +240,12 @@ private fun SnapshotManagerScreen() {
             }
             return null
         }
+        // An explicit AI choice must take precedence over the node's own clickable flag.
+        // Invalid explicit choices fail closed instead of silently falling back to another target.
+        fun clickTargetOf(node: SnapshotNode): SnapshotNode? {
+            if (aiAncestorOverrides.containsKey(node.id)) return clickableParentOf(node)
+            return if (node.clickable) node else clickableParentOf(node)
+        }
         if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
         if (coordinateMode && selectedNodeIds.isEmpty()) { error = "坐标点已设置，但还没有唯一触发锚点。请从下方节点列表选择一个可唯一匹配的节点，再生成坐标规则。"; return }
@@ -265,18 +271,16 @@ private fun SnapshotManagerScreen() {
             }?.asJsonObject else null
             val snapshotUrl = snap.snapshotId?.let { "https://i.gkd.li/i/$it" }
             val duplicateSelections = mutableListOf<String>()
+            val clickTargets = selectedNodes.associateWith(::clickTargetOf)
             val selectorChecks = selectedNodes.associateWith { node ->
-                val parent = if (node.clickable) null else clickableParentOf(node)
-                if (parent == null) snap.selectorChecks[node.id] ?: node.bestSelector(snap.allNodes)
-                else node.bestSelectorWithClickableAncestor(parent, snap.allNodes)
+                val target = clickTargets[node]
+                if (target == null || target.id == node.id) snap.selectorChecks[node.id] ?: node.bestSelector(snap.allNodes)
+                else node.bestSelectorWithClickableAncestor(target, snap.allNodes)
             }
             if (!coordinateMode) {
                 val invalid = selectedNodes.filter { node ->
-                    if (node.clickable) selectorChecks[node]?.second != 1
-                    else {
-                        val parent = clickableParentOf(node)
-                        parent == null || node.bestSelectorWithClickableAncestor(parent, snap.allNodes).second != 1
-                    }
+                    val target = clickTargets[node]
+                    target == null || selectorChecks[node]?.second != 1
                 }
                 if (invalid.isNotEmpty()) {
                     error = "有 ${invalid.size} 个所选节点无法在当前快照中唯一定位。为避免生成可能误点的规则，已阻止生成；请重新选择节点，或主动使用 AI 分析后再人工确认。"
@@ -285,8 +289,7 @@ private fun SnapshotManagerScreen() {
             }
             if (!coordinateMode) {
                 val validationResults = selectedNodes.map { node ->
-                    val parent = if (node.clickable) null else clickableParentOf(node)
-                    val target = if (node.clickable) node else parent
+                    val target = clickTargets[node]
                     val check = selectorChecks[node] ?: (node.toSelector() to 0)
                     NodeValidator.validate(
                         node = node,
@@ -341,7 +344,8 @@ private fun SnapshotManagerScreen() {
                 })
             } else selectedNodes.map { node ->
                 val childSelector = selectorChecks[node]?.first ?: node.bestSelector(snap.allNodes).first
-                val parent = if (node.clickable) null else clickableParentOf(node)
+                val target = clickTargets[node]
+                val parent = target?.takeIf { it.id != node.id }
                 val matches = if (parent == null) childSelector else node.bestSelectorWithClickableAncestor(parent, snap.allNodes).first
                 val duplicateGroups = groups.mapNotNull { ge -> runCatching {
                     val g = ge.asJsonObject; val activity = g.get("activityIds")
