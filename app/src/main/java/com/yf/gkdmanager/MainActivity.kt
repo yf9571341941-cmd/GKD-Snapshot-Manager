@@ -1042,7 +1042,7 @@ private fun SnapshotManagerScreen() {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("3. 连接主订阅仓库", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("需要 GitHub Fine-grained Token，并授予目标仓库 Contents: Read and write。勾选后会使用 Android Keystore 在本机加密保存。")
+                            Text("需要 GitHub Fine-grained Token：Contents 设为 Read and write，Actions 设为 Read-only。只需读取构建状态，不需要 Actions: write；不会再尝试用 Token 手动触发构建。勾选后会使用 Android Keystore 在本机加密保存。")
                             OutlinedTextField(
                                 value = token, onValueChange = { token = it }, modifier = Modifier.fillMaxWidth(),
                                 label = { Text("GitHub Token") }, singleLine = true,
