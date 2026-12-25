@@ -235,7 +235,7 @@ private fun SnapshotManagerScreen() {
             val recommendedId = aiAncestorOverrides[node.id]
             if (recommendedId != null) {
                 val candidate = nodeById[recommendedId]
-                return candidate?.takeIf { it.clickable && isAncestor(it, node) }
+                return candidate?.takeIf { it.clickable && (it.id == node.id || isAncestor(it, node)) }
             }
             var parent = node.parentId?.let { nodeById[it] }
             while (parent != null) {
@@ -775,19 +775,43 @@ private fun SnapshotManagerScreen() {
                                                 runCatching {
                                                     val item = element.asJsonObject
                                                     val targetId = item.get("targetNodeId").asInt
-                                                    val ancestorId = item.get("clickableAncestorId").asInt
+                                                    val clickTargetId = item.get("clickTargetId")?.takeIf { it.isJsonPrimitive }?.asInt
+                                                        ?: item.get("clickableAncestorId")?.asInt
+                                                        ?: return@runCatching
                                                     val reason = item.get("reason")?.asString.orEmpty()
                                                     val target = snap.allNodes.firstOrNull { it.id == targetId }
-                                                    val ancestor = snap.allNodes.firstOrNull { it.id == ancestorId }
+                                                    val clickTarget = snap.allNodes.firstOrNull { it.id == clickTargetId }
                                                     var parent = target?.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
                                                     var validAncestor = false
                                                     val visited = mutableSetOf<Int>()
                                                     while (parent != null && visited.add(parent.id)) {
-                                                        if (parent.id == ancestorId) { validAncestor = true; break }
+                                                        if (parent.id == clickTargetId) { validAncestor = true; break }
                                                         parent = parent.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
                                                     }
-                                                    if (targetId in selectedNodeIds && ancestor?.clickable == true && validAncestor) {
-                                                        recommendationMap[targetId] = ancestorId to reason
+                                                    val validSelf = targetId == clickTargetId && target?.clickable == true
+                                                    if (targetId in selectedNodeIds && clickTarget?.clickable == true && (validSelf || validAncestor)) {
+                                                        recommendationMap[targetId] = clickTargetId to reason
+                                                    }
+                                                }
+                                            }
+                                            // Deterministic local fallback: a clickable selected target is a valid
+                                            // click target even when it has no clickable ancestor. If not, use the
+                                            // nearest clickable ancestor; never substitute a sibling/container.
+                                            selectedNodeIds.forEach { targetId ->
+                                                if (targetId !in recommendationMap) {
+                                                    val target = snap.allNodes.firstOrNull { it.id == targetId } ?: return@forEach
+                                                    if (target.clickable && target.enabled && target.visible) {
+                                                        recommendationMap[targetId] = targetId to "目标节点自身可点击、可见且已启用；无需寻找可点击祖先。"
+                                                    } else {
+                                                        var parent = target.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
+                                                        val visited = mutableSetOf<Int>()
+                                                        while (parent != null && visited.add(parent.id)) {
+                                                            if (parent.clickable && parent.enabled && parent.visible) {
+                                                                recommendationMap[targetId] = parent.id to "AI 未提供可验证方案；本地结构检查找到最近的可点击祖先，可先生成预览并检查点击范围。"
+                                                                break
+                                                            }
+                                                            parent = parent.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -796,7 +820,7 @@ private fun SnapshotManagerScreen() {
                                             selectedArkRecommendations = emptyMap()
                                             showArkAnalysisDialog = true
                                             ArkApiKeyVault.save(context, key)
-                                            arkStatus = if (recommendationMap.isEmpty()) "AI 未找到可验证的可点击祖先；请检查节点或调整选择。" else "AI 已给出 ${recommendationMap.size} 项可选建议；请选择后再应用。"
+                                            arkStatus = if (recommendationMap.isEmpty()) "没有可直接点击的目标或祖先。可切换坐标强制点击：先选唯一触发锚点，再在截图上点目标位置；AI 不会伪造坐标。" else "AI/本地分析已找到 ${recommendationMap.size} 项候选方案；请选择后再应用。"
                                         } catch (t: Throwable) {
                                             arkStatus = t.message ?: "AI 分析失败；请继续使用本地解析。"
                                             arkAnalysis = arkStatus
@@ -1195,7 +1219,7 @@ private fun SnapshotManagerScreen() {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                         if (arkRecommendations.isEmpty()) {
-                            Text("没有可供应用的可靠祖先节点建议。AI 不会替你猜测或自动改选。", color = MaterialTheme.colorScheme.error)
+                            Text("没有找到可直接执行的无障碍点击节点。可以返回节点列表检查选择，或切换“坐标强制点击”：选择一个唯一触发锚点，再在截图上点选真实点击位置。AI 不会伪造坐标。", color = MaterialTheme.colorScheme.error)
                         } else {
                             Text("勾选你认可的方案，再点击“应用所选方案”。这只会影响本地规则选择，不会直接生成或上传规则。", style = MaterialTheme.typography.bodySmall)
                             arkRecommendations.forEach { (targetId, recommendation) ->
@@ -1207,8 +1231,8 @@ private fun SnapshotManagerScreen() {
                                             selectedArkRecommendations = if (enabled) selectedArkRecommendations + (targetId to ancestorId) else selectedArkRecommendations - targetId
                                         })
                                         Column(Modifier.weight(1f)) {
-                                            Text("目标节点 N$targetId → 点击父容器 N$ancestorId", fontWeight = FontWeight.SemiBold)
-                                            Text(reason.ifBlank { "AI 判断该祖先节点可能是更合适的点击目标。" }, style = MaterialTheme.typography.bodySmall)
+                                            Text(if (targetId == ancestorId) "目标节点 N$targetId → 点击自身" else "目标节点 N$targetId → 点击祖先容器 N$ancestorId", fontWeight = FontWeight.SemiBold)
+                                            Text(reason.ifBlank { if (targetId == ancestorId) "目标节点自身可点击。" else "该祖先节点可能是更合适的点击目标。" }, style = MaterialTheme.typography.bodySmall)
                                             Text("AI 推荐 · 仍需本地唯一性与范围校验", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         }
                                     }
