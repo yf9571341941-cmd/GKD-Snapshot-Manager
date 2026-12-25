@@ -837,13 +837,11 @@ private fun SnapshotManagerScreen() {
                             // Keep only rule-candidate nodes and the ancestor chain needed to reach them.
                             // Do not dump every unrelated accessibility/container node into the initial list.
                             val nodeById = snap.allNodes.associateBy { it.id }
-                            (snap.nodes.map { it.id } + selectedNodeIds).forEach { candidateId ->
-                                var current = nodeById[candidateId]
-                                val seen = mutableSetOf<Int>()
-                                while (current != null && seen.add(current.id)) {
-                                    required += current.id
-                                    current = current.parentId?.let { pid -> nodeById[pid] }
-                                }
+                            // Strict selected-only mode: do not render unrelated clickable nodes
+                            // or structural ancestors. The full candidate tree is available only
+                            // after the user explicitly taps "展开其余控件".
+                            selectedNodeIds.forEach { selectedId ->
+                                if (nodeById.containsKey(selectedId)) required += selectedId
                             }
                         }
                         val output = mutableListOf<Pair<SnapshotNode, Int>>()
@@ -861,6 +859,16 @@ private fun SnapshotManagerScreen() {
                         // Keep orphaned/cyclic components discoverable.
                         snap.allNodes.filter { it.id !in visited }.forEach { visit(it, 0) }
                         output
+                    }
+                    if (visibleNodes.isEmpty() && !showUnselectedNodes) {
+                        item {
+                            Text(
+                                "当前没有已选控件。点击“展开其余控件”浏览候选节点，选中后这里将只保留你选择的控件。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
+                            )
+                        }
                     }
                     items(visibleNodes, key = { it.first.id }) { (node, depth) ->
                         val bringIntoViewRequester = remember { BringIntoViewRequester() }
