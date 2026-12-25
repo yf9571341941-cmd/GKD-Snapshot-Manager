@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material3.*
@@ -817,11 +819,15 @@ private fun SnapshotManagerScreen() {
                         }
                     }
                     items(visibleNodes, key = { it.id }) { node ->
+                        val bringIntoViewRequester = remember { BringIntoViewRequester() }
                         val checked = node.id in selectedNodeIds
+                        LaunchedEffect(focusedNodeId == node.id) {
+                            if (focusedNodeId == node.id) bringIntoViewRequester.bringIntoView()
+                        }
                         val focused = node.id == focusedNodeId
                         Card(
                             colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier.fillMaxWidth().selectable(
+                            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester).selectable(
                                 selected = checked,
                                 onClick = {
                                     focusedNodeId = node.id
