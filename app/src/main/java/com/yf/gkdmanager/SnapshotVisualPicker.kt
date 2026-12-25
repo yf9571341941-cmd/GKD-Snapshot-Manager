@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -40,6 +42,12 @@ internal fun SnapshotVisualPicker(
     selectorChecks: Map<Int, Pair<String, Int>> = snapshot.selectorChecks
 ) {
     val bitmap = snapshot.screenshot
+    var hitCandidates by remember(snapshot) { mutableStateOf<List<SnapshotNode>>(emptyList()) }
+    val commitHit: (SnapshotNode) -> Unit = { hit ->
+        currentOnFocusedNodeChange(hit.id)
+        currentOnSelectionChange(if (hit.id in currentSelectedNodeIds) currentSelectedNodeIds - hit.id else currentSelectedNodeIds + hit.id)
+        hitCandidates = emptyList()
+    }
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
     val allDrawableNodes = remember(snapshot) { snapshot.allNodes.filter { it.bounds != null } }
     val currentSelectedNodeIds by rememberUpdatedState(selectedNodeIds)
@@ -55,6 +63,32 @@ internal fun SnapshotVisualPicker(
     }
     val denseSnapshot = snapshot.nodes.size > 160
     val veryDenseSnapshot = snapshot.nodes.size > 320
+    if (hitCandidates.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { hitCandidates = emptyList() },
+            title = { Text("该位置命中多个控件") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("请选择截图中真正需要操作的节点。列表按控件区域由小到大排列。", style = MaterialTheme.typography.bodySmall)
+                    hitCandidates.take(12).forEach { candidate ->
+                        TextButton(
+                            onClick = { commitHit(candidate) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("${candidate.displayName.ifBlank { "未命名控件" }} · N${candidate.id}")
+                                Text("${candidate.className.substringAfterLast('.')} · ${candidate.bounds} · ${if (candidate.clickable) "可点击" else "不可直接点击"}", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    if (hitCandidates.size > 12) {
+                        Text("另有 ${hitCandidates.size - 12} 个候选未显示，请缩小点击范围。", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { hitCandidates = emptyList() }) { Text("取消") } }
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (coordinateMode) "坐标点选" else "可视化控件选择", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -85,13 +119,16 @@ internal fun SnapshotVisualPicker(
                                     (py / bitmap.height).coerceIn(0f, 1f)
                                 ))
                             } else {
-                                val hit = drawableNodes.filter { node ->
-                                    val b = node.bounds
-                                    b != null && b.contains(px, py)
-                                }.minByOrNull { it.bounds?.area ?: Long.MAX_VALUE }
-                                if (hit != null) {
-                                    currentOnFocusedNodeChange(hit.id)
-                                    currentOnSelectionChange(if (hit.id in currentSelectedNodeIds) currentSelectedNodeIds - hit.id else currentSelectedNodeIds + hit.id)
+                                val hits = drawableNodes.asSequence()
+                                    .filter { node -> node.visible && node.bounds?.contains(px, py) == true }
+                                    .sortedWith(compareBy<SnapshotNode> { it.bounds?.area ?: Long.MAX_VALUE }
+                                        .thenByDescending { it.clickable }
+                                        .thenByDescending { !it.text.isNullOrBlank() || !it.desc.isNullOrBlank() })
+                                    .toList()
+                                when (hits.size) {
+                                    0 -> Unit
+                                    1 -> commitHit(hits.first())
+                                    else -> hitCandidates = hits
                                 }
                             }
                         }
