@@ -17,15 +17,18 @@ internal data class SubscriptionBuildProgress(
     val success: Boolean? = null
 )
 
+internal data class PublishedRuleExpectation(val appId: String, val matches: String)
+
 internal object SubscriptionBuildMonitor {
     private const val REPO = "yf9571341941-cmd/My-GKD-Subscription"
+    private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
     // Use the user's existing repository token to avoid anonymous GitHub API rate limits.
-    suspend fun watch(commitSha: String, token: String, onProgress: (SubscriptionBuildProgress) -> Unit) {
+    suspend fun watch(commitSha: String, token: String, expectedRules: List<PublishedRuleExpectation>, onProgress: (SubscriptionBuildProgress) -> Unit) {
         var lastDetail = "正在等待主订阅工作流启动…"
         for (attempt in 0 until 120) {
             try {
@@ -67,16 +70,17 @@ internal object SubscriptionBuildMonitor {
                         fraction = if (total > 0) completed.toFloat() / total.toFloat() else null
                     }
                     if (status == "completed") {
-                        val ok = conclusion == "success"
-                        onProgress(
-                            SubscriptionBuildProgress(
-                                if (ok) "构建成功" else "构建失败",
-                                if (ok) "主订阅已构建完成，现在可以打开 GKD 更新订阅。"
-                                else "构建结果：$conclusion。请打开工作流日志查看失败步骤。",
-                                fraction ?: 1f, runUrl, true, ok
-                            )
-                        )
-                        return
+                        if (conclusion != "success") {
+                            onProgress(SubscriptionBuildProgress("构建失败", "工作流结果：$conclusion。请打开日志检查失败步骤。", fraction, runUrl, true, false))
+                            return
+                        }
+                        onProgress(SubscriptionBuildProgress("构建成功，核验发布中", "GitHub Actions 已成功结束；正在检查公开 dist/gkd.json5 是否包含本次提交的全部规则…", 0.98f, runUrl))
+                        val published = withContext(Dispatchers.IO) { verifyPublished(expectedRules) }
+                        if (published) {
+                            onProgress(SubscriptionBuildProgress("主订阅发布并核验成功", "公开订阅文件已包含本次提交的全部规则，现在可以在 GKD 中更新订阅。", 1f, runUrl, true, true))
+                            return
+                        }
+                        onProgress(SubscriptionBuildProgress("等待主订阅发布", "工作流已成功，但公开 dist 文件尚未确认包含本次提交的全部规则；不会提前提示可更新。", 0.98f, runUrl))
                     }
                     val phase = when (status) {
                         "queued", "requested", "waiting" -> "构建排队中"
@@ -95,6 +99,38 @@ internal object SubscriptionBuildMonitor {
             delay(5_000)
         }
         onProgress(SubscriptionBuildProgress("仍在等待构建", "已检查约 10 分钟但未确认结束。可稍后打开 GitHub Actions 查看状态。"))
+    }
+
+    private fun verifyPublished(expected: List<PublishedRuleExpectation>): Boolean {
+        if (expected.isEmpty()) return false
+        return runCatching {
+            val request = Request.Builder().url("$PUBLISHED_DIST?verify=${System.currentTimeMillis()}").get().build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val root = org.json.JSONObject(response.body?.string().orEmpty())
+                val apps = root.optJSONArray("apps") ?: return@use false
+                expected.all { item ->
+                    var found = false
+                    for (i in 0 until apps.length()) {
+                        val app = apps.optJSONObject(i) ?: continue
+                        if (app.optString("id") != item.appId) continue
+                        val groups = app.optJSONArray("groups") ?: continue
+                        for (g in 0 until groups.length()) {
+                            val group = groups.optJSONObject(g) ?: continue
+                            val rules = group.optJSONArray("rules") ?: continue
+                            for (r in 0 until rules.length()) {
+                                val rule = rules.optJSONObject(r) ?: continue
+                                val matches = rule.opt("matches")?.toString() ?: continue
+                                if (matches == item.matches) { found = true; break }
+                            }
+                            if (found) break
+                        }
+                        if (found) break
+                    }
+                    found
+                }
+            }
+        }.getOrDefault(false)
     }
 
     private fun findRun(commitSha: String, token: String): JSONObject? {

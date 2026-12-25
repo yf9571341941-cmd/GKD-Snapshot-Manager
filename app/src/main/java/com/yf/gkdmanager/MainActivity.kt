@@ -577,6 +577,11 @@ private fun SnapshotManagerScreen() {
                 if (!uploadCertification.passed) {
                     throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\n" + uploadCertification.displayText())
                 }
+                val expectedPublishedRules = stagedRules.mapNotNull { item ->
+                    item.rule.get("matches")?.toString()?.let { matches ->
+                        PublishedRuleExpectation(item.appId, matches)
+                    }
+                }
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
                 subscriptionText = mergedContent
                 contentSha = null
@@ -588,7 +593,7 @@ private fun SnapshotManagerScreen() {
                 status = "GitHub 提交成功，暂存区已清空，正在等待主订阅构建。"
                 buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions…")
                 launch {
-                    SubscriptionBuildMonitor.watch(commitSha, secret) { progress -> buildProgress = progress }
+                    SubscriptionBuildMonitor.watch(commitSha, secret, expectedPublishedRules) { progress -> buildProgress = progress }
                 }
             } catch (t: Throwable) {
                 error = t.message ?: "提交失败"
