@@ -125,8 +125,8 @@ private fun SnapshotManagerScreen() {
                     selectedNodeIds = emptySet()
                     focusedNodeId = null
                     expandedNodeIds = emptySet()
-                    expandedHierarchyNodeIds = parsed.allNodes.filter { it.parentId == null }.map { it.id }.toSet()
-                    showUnselectedNodes = true
+                    expandedHierarchyNodeIds = emptySet()
+                    showUnselectedNodes = false
                     coordinatePoint = null
                     coordinateMode = false
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
@@ -820,12 +820,15 @@ private fun SnapshotManagerScreen() {
                     val visibleNodes = run {
                         val required = mutableSetOf<Int>()
                         if (!showUnselectedNodes) {
-                            selectedNodeIds.forEach { selectedId ->
-                                var current = snap.allNodes.firstOrNull { it.id == selectedId }
+                            // Keep only rule-candidate nodes and the ancestor chain needed to reach them.
+                            // Do not dump every unrelated accessibility/container node into the initial list.
+                            val nodeById = snap.allNodes.associateBy { it.id }
+                            (snap.nodes.map { it.id } + selectedNodeIds).forEach { candidateId ->
+                                var current = nodeById[candidateId]
                                 val seen = mutableSetOf<Int>()
                                 while (current != null && seen.add(current.id)) {
                                     required += current.id
-                                    current = current.parentId?.let { pid -> snap.allNodes.firstOrNull { it.id == pid } }
+                                    current = current.parentId?.let { pid -> nodeById[pid] }
                                 }
                             }
                         }
@@ -833,7 +836,7 @@ private fun SnapshotManagerScreen() {
                         val visited = mutableSetOf<Int>()
                         fun visit(node: SnapshotNode, depth: Int) {
                             if (!visited.add(node.id)) return
-                            if (showUnselectedNodes || node.id in required || depth == 0) output += node to depth
+                            if (showUnselectedNodes || node.id in required) output += node to depth
                             if (node.id in expandedHierarchyNodeIds) {
                                 childrenByParent[node.id].orEmpty().forEach { child ->
                                     if (showUnselectedNodes || child.id in required) visit(child, depth + 1)
