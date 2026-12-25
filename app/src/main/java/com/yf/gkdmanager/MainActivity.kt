@@ -578,8 +578,19 @@ private fun SnapshotManagerScreen() {
                     throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\n" + uploadCertification.displayText())
                 }
                 val expectedPublishedRules = stagedRules.mapNotNull { item ->
-                    item.rule.get("matches")?.toString()?.let { matches ->
-                        PublishedRuleExpectation(item.appId, matches)
+                    item.rule.get("matches")?.let { selector ->
+                        // Gson JsonPrimitive.toString() adds JSON quotes around strings,
+                        // while the published JSON reader returns the raw selector text.
+                        // Compare the actual selector value so successful publications
+                        // are not incorrectly reported as missing.
+                        val matches = if (selector.isJsonPrimitive && selector.asJsonPrimitive.isString) {
+                            selector.asString
+                        } else {
+                            selector.toString()
+                        }
+                        matches.takeIf { it.isNotBlank() }?.let { value ->
+                            PublishedRuleExpectation(item.appId, value)
+                        }
                     }
                 }
                 // Record the currently published version before pushing the source change.
