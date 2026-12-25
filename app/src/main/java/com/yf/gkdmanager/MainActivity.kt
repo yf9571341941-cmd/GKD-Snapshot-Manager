@@ -79,6 +79,9 @@ private fun SnapshotManagerScreen() {
     var showArkAnalysisDialog by remember { mutableStateOf(false) }
     var showMergeCautionDialog by remember { mutableStateOf(false) }
     var mergeCautionReason by remember { mutableStateOf("") }
+    var showNodeRiskDialog by remember { mutableStateOf(false) }
+    var nodeRiskReason by remember { mutableStateOf("") }
+    var pendingNodeRiskOverrides by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var arkEnabled by remember {
         mutableStateOf(context.getSharedPreferences("ark_settings", Context.MODE_PRIVATE).getBoolean("enabled", true))
     }
@@ -213,7 +216,8 @@ private fun SnapshotManagerScreen() {
     fun buildPreview(
         aiAncestorOverrides: Map<Int, Int> = emptyMap(),
         aiAttempted: Boolean = false,
-        titleAuditApproved: Boolean = false
+        titleAuditApproved: Boolean = false,
+        nodeRiskApproved: Boolean = false
     ) {
         val snap = snapshot ?: run { error = "请先导入快照"; return }
         val selectedNodes = snap.nodes.filter { it.id in selectedNodeIds }
@@ -301,10 +305,20 @@ private fun SnapshotManagerScreen() {
                         screenshotHeight = snap.screenshot?.height ?: 0
                     )
                 }
-                val unsafe = validationResults.filter { it.status != NodeValidationStatus.STRUCTURE_VERIFIED }
-                if (unsafe.isNotEmpty()) {
-                    val details = unsafe.flatMap { it.reasons }.distinct().joinToString("；")
-                    error = "节点结构检查未全部通过，已阻止生成：$details。请优先选择范围更小、点击路径明确的节点。静态快照不能证明运行时一定生效。"
+                val unavailable = validationResults.filter { it.status == NodeValidationStatus.UNAVAILABLE }
+                if (unavailable.isNotEmpty()) {
+                    val details = unavailable.flatMap { it.reasons }.distinct().joinToString("；")
+                    error = "节点无法安全定位，已阻止生成：$details。请重新选择节点。"
+                    return
+                }
+                val needsConfirmation = validationResults.filter { it.status == NodeValidationStatus.NEEDS_CONFIRMATION }
+                if (needsConfirmation.isNotEmpty() && !nodeRiskApproved) {
+                    pendingNodeRiskOverrides = aiAncestorOverrides
+                    nodeRiskReason = needsConfirmation.flatMap { result ->
+                        val nodeLabel = selectedNodes.firstOrNull { it.id == result.clickTargetId }?.displayName
+                        result.reasons.map { reason -> "${nodeLabel ?: "所选节点"}：$reason" }
+                    }.distinct().joinToString("\n")
+                    showNodeRiskDialog = true
                     return
                 }
             }
@@ -1202,6 +1216,32 @@ private fun SnapshotManagerScreen() {
                     }) { Text("应用所选方案") }
                 },
                 dismissButton = { TextButton(onClick = { showArkAnalysisDialog = false }) { Text("返回修改节点") } }
+            )
+        }
+        if (showNodeRiskDialog) {
+            AlertDialog(
+                onDismissRequest = { showNodeRiskDialog = false },
+                title = { Text("点击范围存在风险") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("本地检查发现所选点击目标范围偏大：")
+                        Text(nodeRiskReason, color = MaterialTheme.colorScheme.error)
+                        Text("继续可能导致误触目标以外的区域。只有在确认该父容器确实覆盖目标控件、且不会误点其他功能时才继续。选择继续仅允许生成预览，不会自动上传。")
+                        Text("静态快照无法证明 GKD 运行时一定生效。", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showNodeRiskDialog = false
+                        buildPreview(aiAncestorOverrides = pendingNodeRiskOverrides, nodeRiskApproved = true)
+                    }) { Text("我已确认风险，继续预览") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showNodeRiskDialog = false
+                        pendingNodeRiskOverrides = emptyMap()
+                    }) { Text("返回重新选择") }
+                }
             )
         }
         if (showMergeCautionDialog) {
