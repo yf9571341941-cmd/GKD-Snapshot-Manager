@@ -105,8 +105,8 @@ internal object ArkResponsesClient {
             层级说明：selected_target 是用户选中的目标；ancestor_depth_N 是祖先链；sibling_of_target 是同父节点的兄弟；direct_child_of_target 是目标的直接子节点；nearby_container_child/grandchild 是相邻容器结构。
         """.trimIndent()
         var prompt = "$prefix\n节点数据：$payload\n" +
-            "请只输出合法 JSON 对象，不要 Markdown。顶层包含 analysis 字符串和 recommendations 数组；数组元素包含 targetNodeId 整数、clickableAncestorId 整数、reason 字符串。" +
-            "逐个分析目标。仅当上下文中存在真实、可点击且位于目标祖先链上的节点时，才推荐其 ID；优先选择最合适的可点击祖先。targetNodeId 必须来自 targetNodeIds。不得输出选择器，不得编造 ID，不确定时不推荐。"
+            "请只输出合法 JSON 对象，不要 Markdown。顶层包含 analysis 字符串和 recommendations 数组；数组元素包含 targetNodeId 整数、clickTargetId 整数、strategy 字符串、reason 字符串。" +
+            "逐个分析目标，先检查目标节点自身是否 clickable=true；若自身可点击且可见、启用，允许 clickTargetId 等于 targetNodeId，strategy=self。否则检查真实祖先链中最小且范围合适的 clickable=true 节点，strategy=ancestor。不要把兄弟节点或相邻容器当作祖先。若祖先均不可点击，明确说明可尝试坐标点击，但坐标只能由用户在截图中点选，不能编造坐标；同时检查目标节点是否可作为唯一触发锚点。只有证据不足时才不给推荐。targetNodeId 和 clickTargetId 必须来自 nodes；不得输出选择器，不得编造 ID。对每个目标给出可行性、风险和下一步建议，不能只说无法处理。"
 
         if (prompt.length > MAX_PROMPT_CHARS) {
             val compactNodes = JsonArray()
@@ -120,7 +120,7 @@ internal object ArkResponsesClient {
                 addProperty("contextNodeCount", compactNodes.size())
                 add("nodes", compactNodes)
             }
-            prompt = "$prefix\n节点数据：$compact\n请只输出合法 JSON 对象，顶层包含 analysis 字符串和 recommendations 数组；每个数组元素包含 targetNodeId 整数、clickableAncestorId 整数、reason 字符串。仅推荐上下文中真实存在且位于目标祖先链上的可点击节点；不得编造 ID，不确定时不推荐。"
+            prompt = "$prefix\n节点数据：$compact\n请只输出合法 JSON 对象，顶层包含 analysis 字符串和 recommendations 数组；每项包含 targetNodeId、clickTargetId、strategy、reason。允许目标自身可点击时 clickTargetId=targetNodeId；否则只推荐真实可点击祖先。若没有可点击祖先，明确建议用户手动选择截图坐标并说明触发锚点要求；不得编造 ID，不得把兄弟节点当祖先。"
         }
         return request(apiKey, prompt)
     }
