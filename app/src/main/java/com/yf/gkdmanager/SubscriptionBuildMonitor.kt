@@ -30,8 +30,8 @@ internal object SubscriptionBuildMonitor {
     suspend fun watch(
         commitSha: String,
         token: String,
-        expectedRules: List<PublishedRuleExpectation>,
-        previousVersion: Long?,
+        expectedRules: List<PublishedRuleExpectation> = emptyList(),
+        previousVersion: Long? = null,
         onProgress: (SubscriptionBuildProgress) -> Unit
     ) {
         var detail = "正在等待主订阅工作流启动…"
@@ -73,6 +73,10 @@ internal object SubscriptionBuildMonitor {
                             return
                         }
                         onProgress(SubscriptionBuildProgress("Actions 成功，核验发布文件", "正在核对规则内容、订阅 ID、版本文件及版本是否变化…", 0.98f, runUrl))
+                        if (expectedRules.isEmpty()) {
+                            onProgress(SubscriptionBuildProgress("主订阅重建成功", "GitHub Actions 已成功完成主订阅重建工作流。此操作未提供本次新增规则清单，因此不对 GKD 是否出现新版本作肯定判断。", 1f, runUrl, true, true))
+                            return
+                        }
                         val check = withContext(Dispatchers.IO) { verifyPublished(expectedRules, previousVersion) }
                         when (check.first) {
                             Check.OK -> {
