@@ -577,48 +577,27 @@ private fun SnapshotManagerScreen() {
                 if (!uploadCertification.passed) {
                     throw IllegalStateException("上传前联网认证未通过，已阻止写入主订阅。\n" + uploadCertification.displayText())
                 }
-                val expectedPublishedRules = stagedRules.mapNotNull { item ->
-                    item.rule.get("matches")?.let { selector ->
-                        // Gson JsonPrimitive.toString() adds JSON quotes around strings,
-                        // while the published JSON reader returns the raw selector text.
-                        // Compare the actual selector value so successful publications
-                        // are not incorrectly reported as missing.
-                        val matches = if (selector.isJsonPrimitive && selector.asJsonPrimitive.isString) {
-                            selector.asString
-                        } else {
-                            selector.toString()
-                        }
-                        matches.takeIf { it.isNotBlank() }?.let { value ->
-                            PublishedRuleExpectation(item.appId, value)
-                        }
-                    }
-                }
-                // Record the currently published version before pushing the source change.
-                // This is required to prove that GKD will see a genuinely newer subscription.
+                // Snapshot the public version immediately before writing the custom rules.
+                // A newer published version after upload confirms the subscription update.
                 val previousPublishedVersion = SubscriptionBuildMonitor.readPublishedVersion()
                 val uploadedStagedIds = stagedRules.map { it.id }.toSet()
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
                 subscriptionText = mergedContent
                 contentSha = null
                 stagedCandidate = null
-                preview = "提交成功。规则已写入 $TARGET_PATH。\n\n正在核对主订阅构建、公开内容和版本文件；最终核验通过后才清理暂存记录。"
-                status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待主订阅完整发布。"
-                buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交；正在等待 GitHub Actions，并核对发布后的版本号…")
+                preview = "提交成功。规则已写入 $TARGET_PATH。\n\n正在等待主订阅公开版本号递增；确认更新后才清理暂存记录。"
+                status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待公开版本号递增。"
+                buildProgress = SubscriptionBuildProgress("等待主订阅版本更新", "已记录上传前版本：$previousPublishedVersion；正在等待公开版本号递增…")
                 launch {
-                    SubscriptionBuildMonitor.watch(
-                        commitSha,
-                        secret,
-                        expectedPublishedRules,
-                        previousPublishedVersion
-                    ) { progress ->
+                    SubscriptionBuildMonitor.watch(previousPublishedVersion) { progress ->
                         buildProgress = progress
                         if (progress.finished && progress.success == true) {
                             stagedRules = stagedRules.filterNot { it.id in uploadedStagedIds }
                             StagingStore.save(context, stagedRules)
                             selectedStagedIds = selectedStagedIds - uploadedStagedIds
-                            status = "主订阅内容与版本均已核验通过；本次已发布规则的暂存记录已清理。"
+                            status = "检测到主订阅公开版本号递增；本次暂存规则已清理，可以在 GKD 更新订阅。"
                         } else if (progress.finished && progress.success == false) {
-                            status = "本次发布尚未通过最终核验；暂存规则已保留，可检查构建详情后重试。"
+                            status = "尚未确认主订阅版本更新；暂存规则已保留，可稍后重试。"
                         }
                     }
                 }
