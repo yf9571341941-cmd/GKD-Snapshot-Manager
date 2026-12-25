@@ -582,18 +582,34 @@ private fun SnapshotManagerScreen() {
                         PublishedRuleExpectation(item.appId, matches)
                     }
                 }
+                // Record the currently published version before pushing the source change.
+                // This is required to prove that GKD will see a genuinely newer subscription.
+                val previousPublishedVersion = SubscriptionBuildMonitor.readPublishedVersion()
+                val uploadedStagedIds = stagedRules.map { it.id }.toSet()
                 val commitSha = withContext(Dispatchers.IO) { GitHubFiles.write(secret, mergedContent, sha) }
                 subscriptionText = mergedContent
                 contentSha = null
-                stagedRules = emptyList()
-                StagingStore.save(context, stagedRules)
-                selectedStagedIds = emptySet()
                 stagedCandidate = null
-                preview = "提交成功。所有暂存规则已写入 $TARGET_PATH。\n\n正在跟踪主订阅构建进度。"
-                status = "GitHub 提交成功，暂存区已清空，正在等待主订阅构建。"
-                buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions…")
+                preview = "提交成功。规则已写入 $TARGET_PATH。\n\n正在核对主订阅构建、公开内容和版本文件；最终核验通过后才清理暂存记录。"
+                status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待主订阅完整发布。"
+                buildProgress = SubscriptionBuildProgress("等待构建启动", "源文件已提交；正在等待 GitHub Actions，并核对发布后的版本号…")
                 launch {
-                    SubscriptionBuildMonitor.watch(commitSha, secret, expectedPublishedRules) { progress -> buildProgress = progress }
+                    SubscriptionBuildMonitor.watch(
+                        commitSha,
+                        secret,
+                        expectedPublishedRules,
+                        previousPublishedVersion
+                    ) { progress ->
+                        buildProgress = progress
+                        if (progress.finished && progress.success == true) {
+                            stagedRules = stagedRules.filterNot { it.id in uploadedStagedIds }
+                            StagingStore.save(context, stagedRules)
+                            selectedStagedIds = selectedStagedIds - uploadedStagedIds
+                            status = "主订阅内容与版本均已核验通过；本次已发布规则的暂存记录已清理。"
+                        } else if (progress.finished && progress.success == false) {
+                            status = "本次发布尚未通过最终核验；暂存规则已保留，可检查构建详情后重试。"
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 error = t.message ?: "提交失败"
@@ -1191,7 +1207,7 @@ private fun SnapshotManagerScreen() {
                                 Text(p.detail, style = MaterialTheme.typography.bodySmall)
                                 p.fraction?.let { LinearProgressIndicator(progress = { it.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
                                 if (p.finished && p.success == true) {
-                                    Text("GitHub Actions 构建已完成。请到 GKD 更新订阅；实际加载和点击效果仍需在 GKD 中验证。", color = MaterialTheme.colorScheme.primary)
+                                    Text("主订阅正文与版本文件均已发布，版本已确认变化。现在可以到 GKD 更新订阅；规则实际执行效果仍需单独验证。", color = MaterialTheme.colorScheme.primary)
                                 }
                                 p.runUrl?.let { url ->
                                     TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看 GitHub 构建详情") }
