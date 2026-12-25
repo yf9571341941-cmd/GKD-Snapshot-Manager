@@ -30,11 +30,30 @@ internal object SubscriptionBuildMonitor {
     // Use the user's existing repository token to avoid anonymous GitHub API rate limits.
     suspend fun watch(commitSha: String, token: String, expectedRules: List<PublishedRuleExpectation> = emptyList(), onProgress: (SubscriptionBuildProgress) -> Unit) {
         var lastDetail = "正在等待主订阅工作流启动…"
+        var dispatchAttempted = false
+        var dispatchError: String? = null
         for (attempt in 0 until 120) {
             try {
                 val run = withContext(Dispatchers.IO) { findRun(commitSha, token) }
                 if (run == null) {
-                    onProgress(SubscriptionBuildProgress("等待构建启动", "源文件已提交，正在等待 GitHub Actions 启动…"))
+                    if (attempt >= 5 && !dispatchAttempted) {
+                        dispatchAttempted = true
+                        onProgress(SubscriptionBuildProgress("自动补触发构建", "提交已成功，但没有发现对应 push 工作流；正在调用主订阅仓库已有的 workflow_dispatch 作为兜底…"))
+                        try {
+                            withContext(Dispatchers.IO) { dispatchWorkflow(token) }
+                        } catch (dispatchFailure: Throwable) {
+                            dispatchError = dispatchFailure.message ?: "手动触发失败"
+                        }
+                    }
+                    if (dispatchError != null) {
+                        onProgress(SubscriptionBuildProgress("构建触发失败", "源文件已提交，但自动触发和手动补触发均未成功：$dispatchError。请确认 Token 对 My-GKD-Subscription 具有 Actions: write 权限。", null, null, true, false))
+                        return
+                    }
+                    if (dispatchAttempted && attempt >= 17) {
+                        onProgress(SubscriptionBuildProgress("未检测到构建任务", "已尝试自动补触发，但仍未在 GitHub Actions 中发现本次提交对应的构建。请检查仓库 Actions 权限及工作流运行记录。", null, null, true, false))
+                        return
+                    }
+                    onProgress(SubscriptionBuildProgress(if (dispatchAttempted) "已补触发，等待构建登记" else "等待构建启动", if (dispatchAttempted) "已发送 workflow_dispatch，正在等待 GitHub Actions 登记运行…" else "源文件已提交，正在等待 GitHub Actions 启动…"))
                 } else {
                     val runId = run.optLong("id")
                     val runUrl = run.optString("html_url").takeIf { it.isNotBlank() }
@@ -131,6 +150,25 @@ internal object SubscriptionBuildMonitor {
                 }
             }
         }.getOrDefault(false)
+    }
+
+    private fun dispatchWorkflow(token: String) {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$REPO/actions/workflows/update.yml/dispatches")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .post("""{"ref":"main"}""".toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val hint = if (response.code == 403 || response.code == 404) {
+                    "HTTP ${response.code}：Token 可能缺少 Actions: write 权限，或当前连接无法访问该仓库。"
+                } else "HTTP ${response.code}：${body.take(240)}"
+                throw IllegalStateException(hint)
+            }
+        }
     }
 
     private fun findRun(commitSha: String, token: String): JSONObject? {
