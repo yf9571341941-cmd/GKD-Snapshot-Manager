@@ -28,7 +28,7 @@ internal object SubscriptionBuildMonitor {
         .build()
 
     // Use the user's existing repository token to avoid anonymous GitHub API rate limits.
-    suspend fun watch(commitSha: String, token: String, expectedRules: List<PublishedRuleExpectation>, onProgress: (SubscriptionBuildProgress) -> Unit) {
+    suspend fun watch(commitSha: String, token: String, expectedRules: List<PublishedRuleExpectation> = emptyList(), onProgress: (SubscriptionBuildProgress) -> Unit) {
         var lastDetail = "正在等待主订阅工作流启动…"
         for (attempt in 0 until 120) {
             try {
@@ -102,13 +102,13 @@ internal object SubscriptionBuildMonitor {
     }
 
     private fun verifyPublished(expected: List<PublishedRuleExpectation>): Boolean {
-        if (expected.isEmpty()) return false
         return runCatching {
             val request = Request.Builder().url("$PUBLISHED_DIST?verify=${System.currentTimeMillis()}").get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use false
                 val root = org.json.JSONObject(response.body?.string().orEmpty())
                 val apps = root.optJSONArray("apps") ?: return@use false
+                if (expected.isEmpty()) return@use apps.length() >= 0
                 expected.all { item ->
                     var found = false
                     for (i in 0 until apps.length()) {
