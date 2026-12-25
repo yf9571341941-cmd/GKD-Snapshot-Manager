@@ -27,6 +27,31 @@ internal object SubscriptionBuildMonitor {
 
     suspend fun readPublishedVersion(): Long = withContext(Dispatchers.IO) { fetchVersion() }
 
+    // Compatibility overload for the rule-management flows that also pass commit metadata.
+    // Publication confirmation is intentionally based only on the before/after public version.
+    suspend fun watch(
+        commitSha: String,
+        token: String,
+        expectedRules: List<PublishedRuleExpectation> = emptyList(),
+        previousVersion: Long? = null,
+        onProgress: (SubscriptionBuildProgress) -> Unit
+    ) {
+        if (previousVersion == null) {
+            onProgress(
+                SubscriptionBuildProgress(
+                    "缺少上传前版本",
+                    "无法比较上传前后的公开版本号；暂存规则已保留。",
+                    null,
+                    null,
+                    true,
+                    false
+                )
+            )
+            return
+        }
+        watch(previousVersion, onProgress)
+    }
+
     /**
      * The version is sampled before the custom source is uploaded.
      * A strictly newer public version is the publication signal; no per-rule
