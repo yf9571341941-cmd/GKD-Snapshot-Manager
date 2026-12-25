@@ -73,6 +73,8 @@ private fun SnapshotManagerScreen() {
     var arkBusy by remember { mutableStateOf(false) }
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
+    var arkRecommendations by remember { mutableStateOf<Map<Int, Pair<Int, String>>>(emptyMap()) }
+    var selectedArkRecommendations by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var showArkAnalysisDialog by remember { mutableStateOf(false) }
     var showMergeCautionDialog by remember { mutableStateOf(false) }
     var mergeCautionReason by remember { mutableStateOf("") }
@@ -740,13 +742,41 @@ private fun SnapshotManagerScreen() {
                                             val result = withContext(Dispatchers.IO) {
                                                 ArkResponsesClient.analyzeAmbiguity(key, snap.packageName, snap.allNodes, selectedNodeIds)
                                             }
-                                            arkAnalysis = result.text
+                                            val parsed = runCatching { JsonParser.parseString(result.text).asJsonObject }.getOrNull()
+                                            val analysisText = parsed?.get("analysis")?.takeIf { it.isJsonPrimitive }?.asString
+                                                ?: "AI 已完成节点关系分析。请逐项查看可用方案并自行选择；AI 不会自动应用。"
+                                            val recommendationMap = linkedMapOf<Int, Pair<Int, String>>()
+                                            parsed?.getAsJsonArray("recommendations")?.forEach { element ->
+                                                runCatching {
+                                                    val item = element.asJsonObject
+                                                    val targetId = item.get("targetNodeId").asInt
+                                                    val ancestorId = item.get("clickableAncestorId").asInt
+                                                    val reason = item.get("reason")?.asString.orEmpty()
+                                                    val target = snap.allNodes.firstOrNull { it.id == targetId }
+                                                    val ancestor = snap.allNodes.firstOrNull { it.id == ancestorId }
+                                                    var parent = target?.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
+                                                    var validAncestor = false
+                                                    val visited = mutableSetOf<Int>()
+                                                    while (parent != null && visited.add(parent.id)) {
+                                                        if (parent.id == ancestorId) { validAncestor = true; break }
+                                                        parent = parent.parentId?.let { id -> snap.allNodes.firstOrNull { it.id == id } }
+                                                    }
+                                                    if (targetId in selectedNodeIds && ancestor?.clickable == true && validAncestor) {
+                                                        recommendationMap[targetId] = ancestorId to reason
+                                                    }
+                                                }
+                                            }
+                                            arkAnalysis = analysisText
+                                            arkRecommendations = recommendationMap
+                                            selectedArkRecommendations = emptyMap()
                                             showArkAnalysisDialog = true
                                             ArkApiKeyVault.save(context, key)
-                                            arkStatus = "AI 结构分析完成；规则仍需通过本地唯一性检查。"
+                                            arkStatus = if (recommendationMap.isEmpty()) "AI 未找到可验证的可点击祖先；请检查节点或调整选择。" else "AI 已给出 ${recommendationMap.size} 项可选建议；请选择后再应用。"
                                         } catch (t: Throwable) {
                                             arkStatus = t.message ?: "AI 分析失败；请继续使用本地解析。"
                                             arkAnalysis = arkStatus
+                                            arkRecommendations = emptyMap()
+                                            selectedArkRecommendations = emptyMap()
                                             showArkAnalysisDialog = true
                                         } finally { arkBusy = false }
                                     }
@@ -854,7 +884,7 @@ private fun SnapshotManagerScreen() {
                                             arkAnalysis = null
                                             arkStatus = "AI 已关闭；所有识别仅使用本地解析。"
                                         } else {
-                                            arkStatus = "AI 已开启；本地无法可靠定位时才调用方舟。"
+                                            arkStatus = "AI 已开启；仅在你主动点击“AI 分析”时调用方舟。"
                                         }
                                     }
                                 )
@@ -1025,7 +1055,7 @@ private fun SnapshotManagerScreen() {
                                     )
                                 }
                                 Button(
-                                    onClick = { buildPreview() },
+                                    onClick = { buildPreview(aiAncestorOverrides = selectedArkRecommendations) },
                                     enabled = !busy && !arkBusy && snapshot != null && (if (coordinateMode) coordinatePoint != null && selectedNodeIds.isNotEmpty() else selectedNodeIds.isNotEmpty()) &&
                                         (mode == "new" || (groupNames.isNotEmpty() && existingTitle in groupNames)),
                                     modifier = Modifier.fillMaxWidth()
@@ -1098,9 +1128,45 @@ private fun SnapshotManagerScreen() {
                 if (showArkAnalysisDialog) {
             AlertDialog(
                 onDismissRequest = { showArkAnalysisDialog = false },
-                title = { Text("AI 结构分析结果") },
-                text = { Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium) },
-                confirmButton = { TextButton(onClick = { showArkAnalysisDialog = false }) { Text("知道了") } }
+                title = { Text("AI 分析建议 · 由你选择") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                        if (arkRecommendations.isEmpty()) {
+                            Text("没有可供应用的可靠祖先节点建议。AI 不会替你猜测或自动改选。", color = MaterialTheme.colorScheme.error)
+                        } else {
+                            Text("勾选你认可的方案，再点击“应用所选方案”。这只会影响本地规则选择，不会直接生成或上传规则。", style = MaterialTheme.typography.bodySmall)
+                            arkRecommendations.forEach { (targetId, recommendation) ->
+                                val (ancestorId, reason) = recommendation
+                                val checked = selectedArkRecommendations[targetId] == ancestorId
+                                Card(colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+                                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = checked, onCheckedChange = { enabled ->
+                                            selectedArkRecommendations = if (enabled) selectedArkRecommendations + (targetId to ancestorId) else selectedArkRecommendations - targetId
+                                        })
+                                        Column(Modifier.weight(1f)) {
+                                            Text("目标节点 N$targetId → 点击父容器 N$ancestorId", fontWeight = FontWeight.SemiBold)
+                                            Text(reason.ifBlank { "AI 判断该祖先节点可能是更合适的点击目标。" }, style = MaterialTheme.typography.bodySmall)
+                                            Text("AI 推荐 · 仍需本地唯一性与范围校验", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = selectedArkRecommendations.isNotEmpty(), onClick = {
+                        if (snapshot == null || selectedArkRecommendations.keys.any { it !in selectedNodeIds }) {
+                            arkStatus = "当前选择已变化，请重新运行 AI 分析。"
+                        } else {
+                            focusedNodeId = selectedArkRecommendations.values.firstOrNull()
+                            status = "已应用 ${selectedArkRecommendations.size} 项 AI 点击祖先建议；生成前仍会执行本地结构验证。"
+                            showArkAnalysisDialog = false
+                        }
+                    }) { Text("应用所选方案") }
+                },
+                dismissButton = { TextButton(onClick = { showArkAnalysisDialog = false }) { Text("返回修改节点") } }
             )
         }
         if (showMergeCautionDialog) {
