@@ -812,8 +812,8 @@ private fun SnapshotManagerScreen() {
                             }
                         }
                     }
-                    val childrenByParent = remember(snap) { snap.allNodes.filter { it.parentId != null }.groupBy { it.parentId!! } }
-                    val visibleNodes = remember(snap, showUnselectedNodes, selectedNodeIds, expandedHierarchyNodeIds) {
+                    val childrenByParent = snap.allNodes.filter { it.parentId != null }.groupBy { it.parentId!! }
+                    val visibleNodes = run {
                         val required = mutableSetOf<Int>()
                         if (!showUnselectedNodes) {
                             selectedNodeIds.forEach { selectedId ->
