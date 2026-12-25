@@ -52,7 +52,7 @@ internal object SubscriptionBuildMonitor {
             )
             return
         }
-        watch(previousVersion, onProgress)
+        watch(previousVersion, commitSha, onProgress)
     }
 
     /**
