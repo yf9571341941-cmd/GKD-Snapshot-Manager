@@ -66,6 +66,8 @@ internal object SubscriptionBuildMonitor {
         onProgress: (SubscriptionBuildProgress) -> Unit
     ) {
         var runUrl: String? = ACTIONS_URL
+        var runLookupAttempts = 0
+        var lastRunLookupAt = 0L
         onProgress(
             SubscriptionBuildProgress(
                 "等待主订阅版本更新",
@@ -76,7 +78,17 @@ internal object SubscriptionBuildMonitor {
         for (attempt in 0 until 120) {
             // Resolve the exact Actions run for this upload commit. Until GitHub exposes
             // the run record, keep the workflow page link available as a safe fallback.
-            if (runUrl == ACTIONS_URL) {
+            val now = System.currentTimeMillis()
+            // The version check runs every 5 seconds, but the Actions API lookup is
+            // throttled to once per 10 seconds and at most 12 attempts. This avoids
+            // exhausting the unauthenticated GitHub API quota while still resolving
+            // the exact run shortly after the push-triggered workflow appears.
+            if (runUrl == ACTIONS_URL &&
+                runLookupAttempts < 12 &&
+                now - lastRunLookupAt >= 10_000L
+            ) {
+                lastRunLookupAt = now
+                runLookupAttempts++
                 runCatching { withContext(Dispatchers.IO) { findRunUrl(commitSha) } }
                     .getOrNull()?.let { runUrl = it }
             }
