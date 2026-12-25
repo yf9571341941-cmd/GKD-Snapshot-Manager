@@ -64,6 +64,7 @@ private fun SnapshotManagerScreen() {
     var selectedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var focusedNodeId by remember { mutableStateOf<Int?>(null) }
     var expandedNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var expandedHierarchyNodeIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showUnselectedNodes by remember { mutableStateOf(false) }
     var coordinateMode by remember { mutableStateOf(false) }
     var coordinatePoint by remember { mutableStateOf<CoordinatePoint?>(null) }
@@ -124,7 +125,8 @@ private fun SnapshotManagerScreen() {
                     selectedNodeIds = emptySet()
                     focusedNodeId = null
                     expandedNodeIds = emptySet()
-                    showUnselectedNodes = false
+                    expandedHierarchyNodeIds = parsed.allNodes.filter { it.parentId == null }.map { it.id }.toSet()
+                    showUnselectedNodes = true
                     coordinatePoint = null
                     coordinateMode = false
                     status = "快照解析成功：${parsed.nodes.size} 个可点击控件；截图${if (parsed.screenshot != null) "已加载" else "不可用"}。"
@@ -810,18 +812,36 @@ private fun SnapshotManagerScreen() {
                             }
                         }
                     }
-                    val visibleNodes = if (showUnselectedNodes) snap.nodes else snap.nodes.filter { it.id in selectedNodeIds }
-                    if (!showUnselectedNodes && visibleNodes.size < snap.nodes.size) {
-                        item {
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("已折叠 ${snap.nodes.size - visibleNodes.size} 个未勾选控件", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = { showUnselectedNodes = true }) { Text("展开") }
+                    val childrenByParent = remember(snap) { snap.allNodes.filter { it.parentId != null }.groupBy { it.parentId!! } }
+                    val visibleNodes = remember(snap, showUnselectedNodes, selectedNodeIds, expandedHierarchyNodeIds) {
+                        val required = mutableSetOf<Int>()
+                        if (!showUnselectedNodes) {
+                            selectedNodeIds.forEach { selectedId ->
+                                var current = snap.allNodes.firstOrNull { it.id == selectedId }
+                                val seen = mutableSetOf<Int>()
+                                while (current != null && seen.add(current.id)) {
+                                    required += current.id
+                                    current = current.parentId?.let { pid -> snap.allNodes.firstOrNull { it.id == pid } }
                                 }
                             }
                         }
+                        val output = mutableListOf<Pair<SnapshotNode, Int>>()
+                        val visited = mutableSetOf<Int>()
+                        fun visit(node: SnapshotNode, depth: Int) {
+                            if (!visited.add(node.id)) return
+                            if (showUnselectedNodes || node.id in required || depth == 0) output += node to depth
+                            if (node.id in expandedHierarchyNodeIds) {
+                                childrenByParent[node.id].orEmpty().forEach { child ->
+                                    if (showUnselectedNodes || child.id in required) visit(child, depth + 1)
+                                }
+                            }
+                        }
+                        snap.allNodes.filter { it.parentId == null }.forEach { visit(it, 0) }
+                        // Keep orphaned/cyclic components discoverable.
+                        snap.allNodes.filter { it.id !in visited }.forEach { visit(it, 0) }
+                        output
                     }
-                    items(visibleNodes, key = { it.id }) { node ->
+                    items(visibleNodes, key = { it.first.id }) { (node, depth) ->
                         val bringIntoViewRequester = remember { BringIntoViewRequester() }
                         val checked = node.id in selectedNodeIds
                         LaunchedEffect(focusedNodeId == node.id) {
@@ -839,7 +859,15 @@ private fun SnapshotManagerScreen() {
                             )
                         ) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.padding(start = (depth * 12).dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val hasChildren = childrenByParent[node.id].orEmpty().isNotEmpty()
+                                    if (hasChildren) {
+                                        TextButton(onClick = {
+                                            expandedHierarchyNodeIds = if (node.id in expandedHierarchyNodeIds) expandedHierarchyNodeIds - node.id else expandedHierarchyNodeIds + node.id
+                                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                            Text(if (node.id in expandedHierarchyNodeIds) "⌄" else "›")
+                                        }
+                                    } else Spacer(Modifier.width(36.dp))
                                     Checkbox(checked = checked, onCheckedChange = null)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
