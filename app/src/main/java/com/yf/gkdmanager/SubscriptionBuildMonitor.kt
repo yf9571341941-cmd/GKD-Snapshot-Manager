@@ -16,6 +16,7 @@ internal data class SubscriptionBuildProgress(
     val finished: Boolean = false,
     val success: Boolean? = null
 )
+internal data class PublishedRuleExpectation(val appId: String, val matches: String)
 
 internal object SubscriptionBuildMonitor {
     private const val VERSION_URL = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.version.json5"
