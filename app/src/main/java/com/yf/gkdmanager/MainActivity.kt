@@ -237,7 +237,7 @@ private fun SnapshotManagerScreen() {
         }
         if (!coordinateMode && selectedNodes.isEmpty()) { error = "请至少选择一个可点击控件"; return }
         if (coordinateMode && coordinatePoint == null) { error = "请先在截图上点选坐标位置"; return }
-        if (coordinateMode && selectedNodeIds.isEmpty()) { error = "坐标位置没有命中可用节点，请点击控件内部后再生成规则。"; return }
+        if (coordinateMode && selectedNodeIds.isEmpty()) { error = "坐标点已设置，但还没有唯一触发锚点。请从下方节点列表选择一个可唯一匹配的节点，再生成坐标规则。"; return }
         if (coordinateMode && snap.allNodes.isEmpty()) { error = "该快照没有任何可匹配的无障碍节点。GKD 坐标动作仍需要一个规则匹配节点作为触发条件，当前无法生成可靠的自动触发规则。"; return }
         val source = subscriptionText ?: run { error = "请先读取主订阅"; return }
         val title = if (mode == "new") newTitle.trim() else existingTitle.trim()
@@ -733,8 +733,13 @@ private fun SnapshotManagerScreen() {
                                         status = if (target != null && target.id != hit.id) "已自动勾选 N${target.id}（由子节点 N${hit.id} 关联到可点击父节点）。" else "已自动勾选 N${hit.id}。"
                                     } else {
                                         focusedNodeId = null
-                                        selectedNodeIds = emptySet()
-                                        status = "该位置没有命中带 bounds 的无障碍节点，请调整点击位置。"
+                                        // Keep any manually selected unique trigger anchor. The
+                                        // coordinate action can target a point that has no node bounds.
+                                        status = if (selectedNodeIds.isNotEmpty()) {
+                                            "坐标点未命中节点；保留已选触发锚点 N${selectedNodeIds.first()}，可继续生成坐标规则。"
+                                        } else {
+                                            "坐标点未命中节点；可从下方节点列表手动选择一个唯一触发锚点，再生成坐标规则。"
+                                        }
                                     }
                                 }
                             },
