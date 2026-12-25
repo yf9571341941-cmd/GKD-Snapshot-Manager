@@ -21,6 +21,8 @@ internal data class PublishedRuleExpectation(val appId: String, val matches: Str
 internal object SubscriptionBuildMonitor {
     private const val VERSION_URL = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.version.json5"
     private const val SUB_ID = 957134L
+    private const val ACTIONS_URL = "https://github.com/yf9571341941-cmd/GKD-Snapshot-Manager/actions/workflows/android.yml"
+    private const val RUNS_API = "https://api.github.com/repos/yf9571341941-cmd/GKD-Snapshot-Manager/actions/runs"
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -60,15 +62,24 @@ internal object SubscriptionBuildMonitor {
      */
     suspend fun watch(
         previousVersion: Long,
+        commitSha: String,
         onProgress: (SubscriptionBuildProgress) -> Unit
     ) {
+        var runUrl: String? = ACTIONS_URL
         onProgress(
             SubscriptionBuildProgress(
                 "等待主订阅版本更新",
-                "上传前公开版本：$previousVersion。正在轮询公开版本文件；版本号递增后即确认主订阅已更新。"
+                "上传前公开版本：$previousVersion。构建启动后将自动定位本次 GitHub Actions 任务；可先点击查看构建页面。",
+                runUrl = runUrl
             )
         )
         for (attempt in 0 until 120) {
+            // Resolve the exact Actions run for this upload commit. Until GitHub exposes
+            // the run record, keep the workflow page link available as a safe fallback.
+            if (runUrl == ACTIONS_URL) {
+                runCatching { withContext(Dispatchers.IO) { findRunUrl(commitSha) } }
+                    .getOrNull()?.let { runUrl = it }
+            }
             try {
                 val currentVersion = withContext(Dispatchers.IO) { fetchVersion() }
                 if (currentVersion > previousVersion) {
@@ -77,7 +88,7 @@ internal object SubscriptionBuildMonitor {
                             "主订阅更新成功",
                             "上传前版本：$previousVersion；上传后版本：$currentVersion。检测到公开版本号已递增，可以在 GKD 中更新订阅。",
                             1f,
-                            null,
+                            runUrl,
                             true,
                             true
                         )
@@ -88,14 +99,16 @@ internal object SubscriptionBuildMonitor {
                     SubscriptionBuildProgress(
                         "等待主订阅版本更新",
                         "上传前版本：$previousVersion；当前公开版本：$currentVersion。版本尚未变化，继续等待…",
-                        (attempt + 1).toFloat() / 120f
+                        (attempt + 1).toFloat() / 120f,
+                        runUrl
                     )
                 )
             } catch (t: Throwable) {
                 onProgress(
                     SubscriptionBuildProgress(
                         "读取公开版本失败，正在重试",
-                        (t.message ?: "网络暂时不可用") + " 暂存规则会保留。"
+                        (t.message ?: "网络暂时不可用") + " 暂存规则会保留。",
+                        runUrl = runUrl
                     )
                 )
             }
@@ -107,11 +120,31 @@ internal object SubscriptionBuildMonitor {
                 "尚未确认主订阅更新",
                 "已等待约 10 分钟。上传前版本：$previousVersion；最后读取版本：${finalVersion ?: "读取失败"}。暂存规则已保留，请稍后重试或检查主订阅构建。",
                 null,
-                null,
+                runUrl,
                 true,
                 false
             )
         )
+    }
+
+    private fun findRunUrl(commitSha: String): String? {
+        val request = Request.Builder()
+            .url("$RUNS_API?head_sha=$commitSha&per_page=20")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val runs = JSONObject(response.body?.string().orEmpty()).optJSONArray("workflow_runs") ?: return null
+            for (index in 0 until runs.length()) {
+                val run = runs.optJSONObject(index) ?: continue
+                if (run.optString("head_sha") == commitSha && run.optString("event") == "push") {
+                    return run.optString("html_url").takeIf { it.startsWith("https://github.com/") }
+                }
+            }
+        }
+        return null
     }
 
     private fun fetchVersion(): Long {
