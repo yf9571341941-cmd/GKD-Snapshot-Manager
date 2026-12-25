@@ -43,17 +43,17 @@ internal fun SnapshotVisualPicker(
 ) {
     val bitmap = snapshot.screenshot
     var hitCandidates by remember(snapshot) { mutableStateOf<List<SnapshotNode>>(emptyList()) }
-    val commitHit: (SnapshotNode) -> Unit = { hit ->
-        currentOnFocusedNodeChange(hit.id)
-        currentOnSelectionChange(if (hit.id in currentSelectedNodeIds) currentSelectedNodeIds - hit.id else currentSelectedNodeIds + hit.id)
-        hitCandidates = emptyList()
-    }
     val drawableNodes = remember(snapshot) { snapshot.nodes.filter { it.bounds != null } }
     val allDrawableNodes = remember(snapshot) { snapshot.allNodes.filter { it.bounds != null } }
     val currentSelectedNodeIds by rememberUpdatedState(selectedNodeIds)
     val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
     val currentOnFocusedNodeChange by rememberUpdatedState(onFocusedNodeChange)
     val currentOnCoordinateChange by rememberUpdatedState(onCoordinateChange)
+    val commitHit: (SnapshotNode) -> Unit = { hit ->
+        currentOnFocusedNodeChange(hit.id)
+        currentOnSelectionChange(if (hit.id in currentSelectedNodeIds) currentSelectedNodeIds - hit.id else currentSelectedNodeIds + hit.id)
+        hitCandidates = emptyList()
+    }
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 12f
