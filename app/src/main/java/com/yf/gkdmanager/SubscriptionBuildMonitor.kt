@@ -57,7 +57,7 @@ internal object SubscriptionBuildMonitor {
 
     /**
      * The version is sampled before the custom source is uploaded.
-     * A strictly newer public version is the publication signal; no per-rule
+     * A changed public version is the publication signal; no per-rule
      * body comparison or Actions API permission is required.
      */
     suspend fun watch(
@@ -69,7 +69,7 @@ internal object SubscriptionBuildMonitor {
         onProgress(
             SubscriptionBuildProgress(
                 "等待主订阅版本更新",
-                "上传前公开版本：$previousVersion。构建启动后将自动定位本次 GitHub Actions 任务；可先点击查看构建页面。",
+                "上传前公开版本：$previousVersion。构建启动后将自动定位本次 GitHub Actions 运行；可先点击查看构建页面。",
                 runUrl = runUrl
             )
         )
@@ -82,11 +82,11 @@ internal object SubscriptionBuildMonitor {
             }
             try {
                 val currentVersion = withContext(Dispatchers.IO) { fetchVersion() }
-                if (currentVersion > previousVersion) {
+                if (currentVersion != previousVersion) {
                     onProgress(
                         SubscriptionBuildProgress(
                             "主订阅更新成功",
-                            "上传前版本：$previousVersion；上传后版本：$currentVersion。检测到公开版本号已递增，可以在 GKD 中更新订阅。",
+                            "上传前版本：$previousVersion；上传后版本：$currentVersion。检测到公开版本号已发生变化，可以在 GKD 中更新订阅。",
                             1f,
                             runUrl,
                             true,
