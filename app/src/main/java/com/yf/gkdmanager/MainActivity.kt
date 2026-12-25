@@ -586,8 +586,8 @@ private fun SnapshotManagerScreen() {
                 contentSha = null
                 stagedCandidate = null
                 preview = "提交成功。规则已写入 $TARGET_PATH。\n\n正在等待主订阅公开版本号递增；确认更新后才清理暂存记录。"
-                status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待公开版本号递增。"
-                buildProgress = SubscriptionBuildProgress("等待主订阅版本更新", "已记录上传前版本：$previousPublishedVersion；正在等待公开版本号递增…")
+                status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待公开版本号发生变化。"
+                buildProgress = SubscriptionBuildProgress("等待主订阅版本更新", "已记录上传前版本：$previousPublishedVersion；正在等待公开版本号发生变化…")
                 launch {
                     SubscriptionBuildMonitor.watch(previousPublishedVersion, commitSha) { progress ->
                         buildProgress = progress
@@ -595,7 +595,7 @@ private fun SnapshotManagerScreen() {
                             stagedRules = stagedRules.filterNot { it.id in uploadedStagedIds }
                             StagingStore.save(context, stagedRules)
                             selectedStagedIds = selectedStagedIds - uploadedStagedIds
-                            status = "检测到主订阅公开版本号递增；本次暂存规则已清理，可以在 GKD 更新订阅。"
+                            status = "检测到主订阅公开版本号发生变化；本次暂存规则已清理，可以在 GKD 更新订阅。"
                         } else if (progress.finished && progress.success == false) {
                             status = "尚未确认主订阅版本更新；暂存规则已保留，可稍后重试。"
                         }
