@@ -25,10 +25,10 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
-private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/exclusions.json"
-private const val RM_NAME_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/group-name-overrides.json"
-private const val RM_MERGE_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/contents/management/merge-operations.json"
-private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
+private const val RM_API = "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/contents/management/exclusions.json"
+private const val RM_NAME_API = "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/contents/management/group-name-overrides.json"
+private const val RM_MERGE_API = "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/contents/management/merge-operations.json"
+private const val RM_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/Personal-GKD-only-YF/main/dist/gkd.json5"
 private val rmHttp = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
 private data class RMRule(val group: String, val displayGroup: String, val matches: String, val key: String, val fingerprint: String, val raw: JsonObject)
 private data class RMGroup(val name: String, val originalName: String, val count: Int, val raw: JsonObject)
@@ -1317,7 +1317,7 @@ private object RMApi {
                 return JSONObject(text)
             }
         }
-        val baseRef = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/ref/heads/main")
+        val baseRef = api("https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/ref/heads/main")
         val parentSha = baseRef.getJSONObject("object").getString("sha")
         // Recheck after resolving the parent commit: a concurrent write between the
         // initial read and ref lookup must never be overwritten by this bundle.
@@ -1329,11 +1329,11 @@ private object RMApi {
             confirmedMerges.second != expectedMergesSha) {
             error("准备原子提交期间检测到管理配置变化，本次未写入任何文件；请重新读取后重试。")
         }
-        val parent = api("https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/commits/$parentSha")
+        val parent = api("https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/commits/$parentSha")
         val baseTree = parent.getJSONObject("tree").getString("sha")
 
         fun blob(content: String): String = api(
-            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/blobs",
+            "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/blobs",
             "POST", JSONObject().put("content", content).put("encoding", "utf-8")
         ).getString("sha")
 
@@ -1342,16 +1342,16 @@ private object RMApi {
             .put(JSONObject().put("path", "management/group-name-overrides.json").put("mode", "100644").put("type", "blob").put("sha", blob(names)))
             .put(JSONObject().put("path", "management/merge-operations.json").put("mode", "100644").put("type", "blob").put("sha", blob(merges)))
         val treeSha = api(
-            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/trees",
+            "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/trees",
             "POST", JSONObject().put("base_tree", baseTree).put("tree", treeEntries)
         ).getString("sha")
         val commitSha = api(
-            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/commits",
+            "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/commits",
             "POST", JSONObject().put("message", "chore: rule manager - $info").put("tree", treeSha)
                 .put("parents", JSONArray().put(parentSha))
         ).getString("sha")
         api(
-            "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/git/refs/heads/main",
+            "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/git/refs/heads/main",
             "PATCH", JSONObject().put("sha", commitSha).put("force", false)
         )
         return ManagementBundleResult(
