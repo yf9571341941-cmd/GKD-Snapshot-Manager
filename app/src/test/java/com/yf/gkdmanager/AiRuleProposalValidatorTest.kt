@@ -146,4 +146,19 @@ class AiRuleProposalValidatorTest {
         val result = AiRuleProposalValidator.validate(proposal(), "example.app", "", nodes)
         assertEquals(AiProposalValidationStatus.NEEDS_USER_INPUT, result.status)
     }
+
+    @Test
+    fun aiCannotUseClickableAncestorSelectorWithoutMatchingTargetContent() {
+        val nodes = listOf(
+            node(10, "android.widget.Button", resourceId = "example:id/container", clickable = true),
+            node(11, "android.widget.TextView", parentId = 10, text = "关闭")
+        )
+        val result = AiRuleProposalValidator.validate(
+            proposal(targetId = 11, clickId = 10, selector = "@Button[id='example:id/container']"),
+            "example.app", "example.app.MainActivity", nodes
+        )
+        assertEquals(AiProposalValidationStatus.SNAPSHOT_MATCHED, result.status)
+        assertEquals("LOCAL", result.selectorSource)
+        assertTrue(result.selector.orEmpty().contains("TextView"))
+    }
 }

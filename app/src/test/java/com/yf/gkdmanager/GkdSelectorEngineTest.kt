@@ -118,11 +118,40 @@ class GkdSelectorEngineTest {
         val result = GkdSelectorEngine.validateAndMatch(
             selectorSource = "@Button[id='example:id/container'] > TextView[text='关闭']",
             nodes = nodes,
-            expectedActionNodeId = 10
+            expectedActionNodeId = 10,
+            startNodeId = 11
         )
         assertTrue(result.compiled)
         assertTrue(result.typeValidated)
         assertEquals(1, result.matchCount)
         assertEquals(listOf(10), result.matchedNodeIds)
+    }
+
+    @Test
+    fun rejectsBroadClickableAncestorSelectorThatIgnoresSemanticTarget() {
+        val nodes = listOf(
+            node(
+                id = 10,
+                className = "android.widget.Button",
+                resourceId = "example:id/container",
+                clickable = true
+            ),
+            node(
+                id = 11,
+                className = "android.widget.TextView",
+                parentId = 10,
+                text = "关闭"
+            )
+        )
+        val result = GkdSelectorEngine.validateAndMatch(
+            selectorSource = "@Button[id='example:id/container']",
+            nodes = nodes,
+            expectedActionNodeId = 10,
+            startNodeId = 11
+        )
+        assertTrue(result.compiled)
+        assertTrue(result.typeValidated)
+        assertEquals(0, result.matchCount)
+        assertTrue(result.error.orEmpty().contains("匹配到 0 个"))
     }
 }

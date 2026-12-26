@@ -22,7 +22,8 @@ internal object GkdSelectorEngine {
     fun validateAndMatch(
         selectorSource: String,
         nodes: List<SnapshotNode>,
-        expectedActionNodeId: Int
+        expectedActionNodeId: Int,
+        startNodeId: Int = expectedActionNodeId
     ): GkdSelectorEngineResult {
         val compiled = Selector.compile(selectorSource)
         val selector = when (compiled) {
@@ -48,11 +49,17 @@ internal object GkdSelectorEngine {
             is SelectorTypeResult.Success -> Unit
         }
 
+        val startNode = nodes.firstOrNull { it.id == startNodeId }
+            ?: return GkdSelectorEngineResult(
+                compiled = true,
+                typeValidated = true,
+                matchCount = 0,
+                matchedNodeIds = emptyList(),
+                error = "语义目标节点不在当前快照中"
+            )
         val adapter = SnapshotNodeAdapter(nodes)
-        val matchedIds = runCatching {
-            nodes.mapNotNull { candidate ->
-                selector.match(candidate, adapter, MatchOptions(fastQuery = false))?.id
-            }.distinct()
+        val matchedId = runCatching {
+            selector.match(startNode, adapter, MatchOptions(fastQuery = false))?.id
         }.getOrElse { error ->
             return GkdSelectorEngineResult(
                 compiled = true,
@@ -62,6 +69,10 @@ internal object GkdSelectorEngine {
                 error = "GKD 快照匹配执行失败：${error.message ?: error::class.simpleName}"
             )
         }
+        // Match only from the semantic target node. This prevents a broad selector that
+        // happens to match the clickable ancestor from being accepted without matching
+        // the target content that the user actually described.
+        val matchedIds = listOfNotNull(matchedId)
 
         if (matchedIds.size != 1) {
             return GkdSelectorEngineResult(

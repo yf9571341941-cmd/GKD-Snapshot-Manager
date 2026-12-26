@@ -118,8 +118,8 @@ The Android app consumes the JVM target through the `:gkd-selector` module. The 
 AI proposals now pass these independent gates before the existing confirmation flow:
 1. Official selector syntax compilation.
 2. Official GKD selector type validation with `createDefaultSelectorTypeModel()`.
-3. Official selector execution over the imported snapshot tree.
-4. Exactly one matched action node, and its ID must equal the AI-proposed clickable target node.
+3. Official selector execution starting from the exact semantic target node in the imported snapshot tree.
+4. Exactly one matched action node, and its ID must equal the AI-proposed clickable target node. The selector must therefore match the target content and resolve to the correct clickable node; matching a broad clickable ancestor alone is insufficient.
 
 A successful snapshot match is not runtime proof. The UI must continue to report target-app execution as unverified until actual GKD runtime evidence is supplied. All original manual selection and publishing controls remain in place.
 

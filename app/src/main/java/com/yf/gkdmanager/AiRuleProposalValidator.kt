@@ -119,7 +119,8 @@ internal object AiRuleProposalValidator {
             val engine = GkdSelectorEngine.validateAndMatch(
                 selectorSource = candidateSelector,
                 nodes = nodes,
-                expectedActionNodeId = clickTarget.id
+                expectedActionNodeId = clickTarget.id,
+                startNodeId = target.id
             )
             lastEngine = engine
             val passed = engine.compiled && engine.typeValidated && engine.matchCount == 1 &&
