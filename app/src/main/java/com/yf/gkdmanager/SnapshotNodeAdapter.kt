@@ -9,10 +9,11 @@ import li.gkd.selector.NodeAdapter
  */
 internal class SnapshotNodeAdapter(nodes: List<SnapshotNode>) : NodeAdapter<SnapshotNode>() {
     private val byId = nodes.associateBy { it.id }
+    // Preserve the snapshot's original child order; node IDs are identities, not sort keys.
     private val childrenByParent = nodes.groupBy { it.parentId }
-        .mapValues { (_, children) -> children.sortedBy { it.id } }
-    private val indexById = childrenByParent.values.flatten()
-        .mapIndexed { index, node -> node.id to index }.toMap()
+    private val indexById = childrenByParent.values.flatMap { children ->
+        children.mapIndexed { index, node -> node.id to index }
+    }.toMap()
     private val depthById = nodes.associate { node -> node.id to depthOf(node) }
 
     private fun depthOf(node: SnapshotNode): Int {
@@ -62,7 +63,7 @@ internal class SnapshotNodeAdapter(nodes: List<SnapshotNode>) : NodeAdapter<Snap
         return childrenByParent[node.id]?.getOrNull(index)
     }
 
-    override fun getName(node: SnapshotNode): String = node.className.substringAfterLast('.')
+    override fun getName(node: SnapshotNode): String = node.className
 
     override fun getChildCount(node: SnapshotNode): Int =
         childrenByParent[node.id].orEmpty().size

@@ -193,8 +193,8 @@ private fun <T : Any> readProperty(
 private fun <T : Any> finishCall(
     frame: ValueEvaluationFrame.Call,
     adapter: NodeAdapter<T>,
-): Any? =
-    when (val callee = frame.expression.callee) {
+): Any? {
+    return when (val callee = frame.expression.callee) {
         is ValueExpression.CallExpression -> null
         is ValueExpression.Identifier ->
             invoke(
@@ -213,6 +213,7 @@ private fun <T : Any> finishCall(
                 adapter = adapter,
             )
     }
+}
 
 private fun <T : Any> invoke(
     receiver: Any,

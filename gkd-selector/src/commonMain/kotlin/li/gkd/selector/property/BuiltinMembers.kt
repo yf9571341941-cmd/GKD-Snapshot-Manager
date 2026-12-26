@@ -316,8 +316,8 @@ internal object BuiltinMembers {
         }
     }
 
-    private fun BuiltinMethod.evaluate(receiver: Any, args: List<Any?>): Any? =
-        when (id) {
+    private fun BuiltinMethod.evaluate(receiver: Any, args: List<Any?>): Any? {
+        return when (id) {
             BuiltinMethodId.BooleanToInt -> if (receiver as Boolean) 1 else 0
             BuiltinMethodId.BooleanOr -> receiver as Boolean || args[0] as Boolean
             BuiltinMethodId.BooleanAnd -> receiver as Boolean && args[0] as Boolean
@@ -380,6 +380,7 @@ internal object BuiltinMembers {
             BuiltinMethodId.GlobalEqual -> comparePrimitiveValue(args[0], args[1])
             BuiltinMethodId.GlobalNotEqual -> !comparePrimitiveValue(args[0], args[1])
         }
+    }
 
     private fun Any.scope(): BuiltinScope? =
         when (this) {
