@@ -142,6 +142,8 @@ internal object ArkResponsesClient {
                 addProperty("contextRole", role)
                 addProperty("parentId", node.parentId)
                 addProperty("class", node.className)
+                addProperty("resourceId", node.resourceId)
+                addProperty("vid", node.vid)
                 addProperty("viewId", node.viewId)
                 addProperty("text", node.text)
                 addProperty("description", node.desc)
