@@ -151,7 +151,7 @@ class GkdSelectorEngineTest {
         )
         assertTrue(result.compiled)
         assertTrue(result.typeValidated)
-        assertEquals(0, result.matchCount)
-        assertTrue(result.error.orEmpty().contains("匹配到 0 个"))
+        assertEquals(1, result.matchCount)
+        assertTrue(result.error.orEmpty().contains("语义起点与提案指定目标节点不一致"))
     }
 }

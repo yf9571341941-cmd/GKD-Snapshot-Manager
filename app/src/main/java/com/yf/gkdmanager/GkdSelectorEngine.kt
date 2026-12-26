@@ -58,8 +58,11 @@ internal object GkdSelectorEngine {
                 error = "语义目标节点不在当前快照中"
             )
         val adapter = SnapshotNodeAdapter(nodes)
-        val matchedId = runCatching {
-            selector.match(startNode, adapter, MatchOptions(fastQuery = false))?.id
+        val matchedPairs = runCatching {
+            nodes.mapNotNull { candidate ->
+                selector.match(candidate, adapter, MatchOptions(fastQuery = false))
+                    ?.let { matched -> candidate.id to matched.id }
+            }.distinct()
         }.getOrElse { error ->
             return GkdSelectorEngineResult(
                 compiled = true,
@@ -69,34 +72,42 @@ internal object GkdSelectorEngine {
                 error = "GKD 快照匹配执行失败：${error.message ?: error::class.simpleName}"
             )
         }
-        // Match only from the semantic target node. This prevents a broad selector that
-        // happens to match the clickable ancestor from being accepted without matching
-        // the target content that the user actually described.
-        val matchedIds = listOfNotNull(matchedId)
-
-        if (matchedIds.size != 1) {
+        // The selector must match exactly one semantic start node, and that start node must
+        // be the AI/user-identified target. It must also resolve to the expected clickable node.
+        val matchedStartIds = matchedPairs.map { it.first }.distinct()
+        val matchedActionIds = matchedPairs.map { it.second }.distinct()
+        if (matchedStartIds.size != 1) {
             return GkdSelectorEngineResult(
                 compiled = true,
                 typeValidated = true,
-                matchCount = matchedIds.size,
-                matchedNodeIds = matchedIds,
-                error = "官方 GKD 引擎在当前快照中匹配到 ${matchedIds.size} 个动作节点，要求唯一匹配"
+                matchCount = matchedStartIds.size,
+                matchedNodeIds = matchedActionIds,
+                error = "官方 GKD 引擎在当前快照中匹配到 ${matchedStartIds.size} 个语义起点，要求唯一匹配"
             )
         }
-        if (matchedIds.single() != expectedActionNodeId) {
+        if (matchedStartIds.single() != startNodeId) {
             return GkdSelectorEngineResult(
                 compiled = true,
                 typeValidated = true,
-                matchCount = matchedIds.size,
-                matchedNodeIds = matchedIds,
+                matchCount = matchedStartIds.size,
+                matchedNodeIds = matchedActionIds,
+                error = "官方 GKD 引擎匹配到的语义起点与提案指定目标节点不一致"
+            )
+        }
+        if (matchedActionIds.size != 1 || matchedActionIds.single() != expectedActionNodeId) {
+            return GkdSelectorEngineResult(
+                compiled = true,
+                typeValidated = true,
+                matchCount = matchedStartIds.size,
+                matchedNodeIds = matchedActionIds,
                 error = "官方 GKD 引擎匹配到的动作节点与提案指定节点不一致"
             )
         }
         return GkdSelectorEngineResult(
             compiled = true,
             typeValidated = true,
-            matchCount = matchedIds.size,
-            matchedNodeIds = matchedIds
+            matchCount = matchedStartIds.size,
+            matchedNodeIds = matchedActionIds
         )
     }
 }
