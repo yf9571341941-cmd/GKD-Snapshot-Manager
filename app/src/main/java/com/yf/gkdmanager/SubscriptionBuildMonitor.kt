@@ -176,7 +176,10 @@ internal object SubscriptionBuildMonitor {
                         val rules = groups.optJSONObject(g)?.optJSONArray("rules") ?: continue
                         for (r in 0 until rules.length()) {
                             val rule = rules.optJSONObject(r) ?: continue
-                            if (rule.opt("matches")?.toString() == expected.matches) {
+                            val expectedMatch = runCatching {
+                                org.json.JSONTokener(expected.matches).nextValue() as? String
+                            }.getOrNull() ?: expected.matches
+                            if (rule.opt("matches")?.toString() == expectedMatch) {
                                 found = true
                                 break
                             }
