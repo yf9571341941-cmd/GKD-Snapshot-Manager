@@ -4,15 +4,21 @@ Android application for importing GKD snapshots, generating and certifying rules
 
 ## Subscription target
 
-The app writes only to:
+The app writes only to the isolated incoming-rule file in the standalone subscription repository:
 
 - Repository: `yf9571341941-cmd/Personal-GKD-only-YF`
-- User rule file: `custom/gkd.json5`
+- APP upload file: `incoming/gkd.json5`
 - Published subscription: `dist/gkd.json5`
 - Version check: `dist/gkd.version.json5`
-- Subscription ID: `957134`
+- Subscription ID: `957135`
 
-The standalone subscription builder merges user-owned custom rules into the local snapshot. User rules are preserved, placed ahead of matching snapshot rules, and are never overwritten by snapshot data. A rule change increments the published numeric version exactly once per build; a no-op rebuild keeps the current version. Failed validation does not publish a new version.
+The build uses `source/gkd.json5` as its local full-snapshot baseline and merges only rules from `incoming/gkd.json5`. The legacy `custom/gkd.json5` file is not read by the build and is not an upload target.
+
+Uploaded rules are merged into the matching APP and same-named rule group. If the APP or group does not exist in the baseline, it is created. Existing snapshot rules are retained; duplicate rules with the same matcher and action are skipped, and newly added rules receive unused rule keys within that APP. The builder validates the incoming file's basic structure and verifies the resulting subscription structure before publishing.
+
+The published subscription uses ID `957135`. Its numeric version increases by exactly one when the published rule payload changes; a no-op build keeps the current version. Failed validation does not publish a new version.
+
+The app monitors the public version and checks that the expected uploaded rules appear in the published subscription before clearing the corresponding staged entries. If publication cannot be confirmed, staged rules are retained.
 
 The previous repository `yf9571341941-cmd/My-GKD-Subscription` is not modified by this app.
 
