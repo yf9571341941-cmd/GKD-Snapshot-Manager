@@ -910,53 +910,117 @@ private fun SnapshotManagerScreen() {
                             Spacer(Modifier.width(8.dp))
                             FilterChip(selected = coordinateMode, onClick = { coordinateMode = true; selectedNodeIds = emptySet() }, label = { Text("坐标强制点击") })
                         }
-                        Text(if (coordinateMode) "在截图点选目标位置，将自动命中并高亮对应节点。坐标按屏幕宽高比例保存。" else "已选择 ${selectedNodeIds.size} 个节点（含文字节点）；文字节点会关联最近的可点击父节点。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text(if (coordinateMode) "在截图点选目标位置，将自动命中并高亮对应节点。坐标按屏幕宽高比例保存。" else "已选择 " + selectedNodeIds.size + " 个节点（含文字节点）；文字节点会关联最近的可点击父节点。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         if (!coordinateMode) {
-                            val usefulNodes = snap.nodes.filter { isUsefulSnapshotNode(it, snap) }
-                            val uselessNodes = snap.allNodes.filter { !isUsefulSnapshotNode(it, snap) }
+                            val usefulCount = snap.nodes.count { isUsefulSnapshotNode(it, snap) }
+                            val uselessCount = snap.allNodes.count { !isUsefulSnapshotNode(it, snap) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { showUnselectedNodes = !showUnselectedNodes }) {
-                                    Text(if (showUnselectedNodes) "仅显示已选择可用控件" else "展开其余 " + usefulNodes.count { it.id !in selectedNodeIds } + " 个可用节点")
+                                    Text(if (showUnselectedNodes) "仅显示已选择可用控件" else "展开其余 " + (usefulCount - selectedNodeIds.count { id -> snap.nodes.any { it.id == id && isUsefulSnapshotNode(it, snap) } }).coerceAtLeast(0) + " 个可用节点")
                                 }
-                                TextButton(onClick = { expandedNodeIds = usefulNodes.map { it.id }.toSet() }) { Text("展开可用详情") }
+                                TextButton(onClick = { expandedNodeIds = snap.nodes.filter { isUsefulSnapshotNode(it, snap) }.map { it.id }.toSet() }) { Text("展开可用详情") }
                                 TextButton(onClick = { expandedNodeIds = emptySet() }) { Text("折叠详情") }
                             }
-                            val usefulIds = usefulNodes.map { it.id }.toSet()
-                            val visibleNodes = run {
-                                val output = mutableListOf<Pair<SnapshotNode, Int>>()
-                                val visited = mutableSetOf<Int>()
-                                fun visit(node: SnapshotNode, depth: Int) {
-                                    if (!visited.add(node.id)) return
-                                    val show = node.id in usefulIds && (showUnselectedNodes || node.id in selectedNodeIds)
-                                    if (show) output += node to depth
-                                    val nextDepth = if (show) depth + 1 else depth
-                                    if (node.id in expandedHierarchyNodeIds || !show) {
-                                        childrenByParent[node.id].orEmpty().forEach { child -> visit(child, nextDepth) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { showUselessNodes = !showUselessNodes }) {
+                                    Text(if (showUselessNodes) "收起无用节点" else "单独展开无用节点（" + uselessCount + "）")
+                                }
+                            }
+                        }
+                    }
+                    val childrenByParent = snap.allNodes.filter { it.parentId != null }.groupBy { it.parentId!! }
+                    if (!coordinateMode) {
+                        val usefulNodes = snap.nodes.filter { isUsefulSnapshotNode(it, snap) }
+                        val usefulIds = usefulNodes.map { it.id }.toSet()
+                        val uselessNodes = snap.allNodes.filter { !isUsefulSnapshotNode(it, snap) }
+                        val visibleNodes = run {
+                            val output = mutableListOf<Pair<SnapshotNode, Int>>()
+                            val visited = mutableSetOf<Int>()
+                            fun visit(node: SnapshotNode, depth: Int) {
+                                if (!visited.add(node.id)) return
+                                val show = node.id in usefulIds && (showUnselectedNodes || node.id in selectedNodeIds)
+                                if (show) output += node to depth
+                                val nextDepth = if (show) depth + 1 else depth
+                                // Traverse hidden structural ancestors so useful descendants remain discoverable.
+                                if (node.id in expandedHierarchyNodeIds || !show) {
+                                    childrenByParent[node.id].orEmpty().forEach { child -> visit(child, nextDepth) }
+                                }
+                            }
+                            snap.allNodes.filter { it.parentId == null }.forEach { visit(it, 0) }
+                            snap.allNodes.filter { it.id !in visited }.forEach { visit(it, 0) }
+                            output
+                        }
+                        if (visibleNodes.isEmpty()) {
+                            item {
+                                Text(
+                                    if (showUnselectedNodes) "当前快照没有识别到可用节点。" else "当前没有已选可用控件。点击“展开其余可用节点”浏览。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
+                                )
+                            }
+                        }
+                        items(visibleNodes, key = { "useful-" + it.first.id }) { (node, depth) ->
+                            val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                            val checked = node.id in selectedNodeIds
+                            LaunchedEffect(focusedNodeId == node.id) {
+                                if (focusedNodeId == node.id) bringIntoViewRequester.bringIntoView()
+                            }
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester).selectable(
+                                    selected = checked,
+                                    onClick = {
+                                        focusedNodeId = node.id
+                                        selectedNodeIds = if (checked) selectedNodeIds - node.id else selectedNodeIds + node.id
+                                    }
+                                )
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(Modifier.padding(start = (depth * 12).dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val hasChildren = childrenByParent[node.id].orEmpty().isNotEmpty()
+                                        if (hasChildren) {
+                                            TextButton(onClick = {
+                                                expandedHierarchyNodeIds = if (node.id in expandedHierarchyNodeIds) expandedHierarchyNodeIds - node.id else expandedHierarchyNodeIds + node.id
+                                            }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                                Text(if (node.id in expandedHierarchyNodeIds) "⌄" else "›")
+                                            }
+                                        } else Spacer(Modifier.width(36.dp))
+                                        Checkbox(checked = checked, onCheckedChange = null)
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            Text(node.className + " · node " + node.id, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) { Text(if (node.id in expandedNodeIds) "收起" else "展开") }
+                                    }
+                                    Text("ID：" + (node.viewId ?: "无") + " · 文本：" + (node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                    if (node.id in expandedNodeIds) {
+                                        if (!node.desc.isNullOrBlank()) Text("描述：" + node.desc, style = MaterialTheme.typography.bodySmall)
+                                        if (!node.text.isNullOrBlank()) Text("文本：" + node.text, style = MaterialTheme.typography.bodySmall)
+                                        Text("坐标：" + (node.bounds?.toString() ?: "快照未提供"), style = MaterialTheme.typography.bodySmall)
+                                        Text("父节点：" + (node.parentId?.toString() ?: "未知") + " · 子节点：" + node.childCount + " · 长按：" + node.longClickable + " · 可用：" + node.enabled, style = MaterialTheme.typography.bodySmall)
+                                        val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
+                                        Text("实际规则选择器：" + selectorCheck.first, style = MaterialTheme.typography.labelSmall)
+                                        Text("完整选择器路径匹配：" + selectorCheck.second + " 个" + if (selectorCheck.second == 1) "（唯一）" else "（有歧义）", style = MaterialTheme.typography.labelSmall,
+                                            color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                                     }
                                 }
-                                snap.allNodes.filter { it.parentId == null }.forEach { visit(it, 0) }
-                                snap.allNodes.filter { it.id !in visited }.forEach { visit(it, 0) }
-                                output
                             }
-                            if (visibleNodes.isEmpty()) {
-                                item {
-                                    Text(
-                                        if (showUnselectedNodes) "当前快照没有识别到可用节点。" else "当前没有已选可用控件。点击“展开其余可用节点”浏览。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
-                                    )
-                                }
+                        }
+                        if (showUselessNodes) {
+                            item {
+                                Text("无用节点（单独展开）· 以下内容默认隐藏，仅供排查层级，不会混入可用节点列表。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
                             }
-                            items(visibleNodes, key = { "useful-" + it.first.id }) { (node, depth) ->
-                                val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                            items(uselessNodes, key = { "useless-" + it.id }) { node ->
                                 val checked = node.id in selectedNodeIds
-                                LaunchedEffect(focusedNodeId == node.id) {
-                                    if (focusedNodeId == node.id) bringIntoViewRequester.bringIntoView()
-                                }
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-                                    modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester).selectable(
+                                    modifier = Modifier.fillMaxWidth().selectable(
                                         selected = checked,
                                         onClick = {
                                             focusedNodeId = node.id
@@ -965,83 +1029,26 @@ private fun SnapshotManagerScreen() {
                                     )
                                 ) {
                                     Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(Modifier.padding(start = (depth * 12).dp), verticalAlignment = Alignment.CenterVertically) {
-                                            val hasChildren = childrenByParent[node.id].orEmpty().isNotEmpty()
-                                            if (hasChildren) {
-                                                TextButton(onClick = {
-                                                    expandedHierarchyNodeIds = if (node.id in expandedHierarchyNodeIds) expandedHierarchyNodeIds - node.id else expandedHierarchyNodeIds + node.id
-                                                }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                                    Text(if (node.id in expandedHierarchyNodeIds) "⌄" else "›")
-                                                }
-                                            } else Spacer(Modifier.width(36.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             Checkbox(checked = checked, onCheckedChange = null)
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                                Text(node.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            Column(Modifier.weight(1f)) {
+                                                Text(node.displayName.ifBlank { "无属性节点" }, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                                 Text(node.className + " · node " + node.id, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                             }
-                                            TextButton(
-                                                onClick = {
-                                                    expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                            ) { Text(if (node.id in expandedNodeIds) "收起" else "展开") }
+                                            TextButton(onClick = {
+                                                expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
+                                            }) { Text(if (node.id in expandedNodeIds) "收起" else "展开") }
                                         }
                                         Text("ID：" + (node.viewId ?: "无") + " · 文本：" + (node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                         if (node.id in expandedNodeIds) {
-                                            if (!node.desc.isNullOrBlank()) Text("描述：" + node.desc, style = MaterialTheme.typography.bodySmall)
-                                            if (!node.text.isNullOrBlank()) Text("文本：" + node.text, style = MaterialTheme.typography.bodySmall)
                                             Text("坐标：" + (node.bounds?.toString() ?: "快照未提供"), style = MaterialTheme.typography.bodySmall)
-                                            Text("父节点：" + (node.parentId?.toString() ?: "未知") + " · 子节点：" + node.childCount + " · 长按：" + node.longClickable + " · 可用：" + node.enabled, style = MaterialTheme.typography.bodySmall)
-                                            val selectorCheck = snap.selectorChecks[node.id] ?: (node.toSelector() to 0)
-                                            Text("实际规则选择器：" + selectorCheck.first, style = MaterialTheme.typography.labelSmall)
-                                            Text("完整选择器路径匹配：" + selectorCheck.second + " 个" + if (selectorCheck.second == 1) "（唯一）" else "（有歧义）", style = MaterialTheme.typography.labelSmall,
-                                                color = if (selectorCheck.second == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                                        }
-                                    }
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = { showUselessNodes = !showUselessNodes }) {
-                                    Text(if (showUselessNodes) "收起无用节点" else "单独展开无用节点（" + uselessNodes.size + "）")
-                                }
-                            }
-                            if (showUselessNodes) {
-                                Text("以下节点默认隐藏，仅供排查层级；不会自动混入可用节点列表。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                items(uselessNodes, key = { "useless-" + it.id }) { node ->
-                                    val checked = node.id in selectedNodeIds
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-                                        modifier = Modifier.fillMaxWidth().selectable(
-                                            selected = checked,
-                                            onClick = {
-                                                focusedNodeId = node.id
-                                                selectedNodeIds = if (checked) selectedNodeIds - node.id else selectedNodeIds + node.id
-                                            }
-                                        )
-                                    ) {
-                                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Checkbox(checked = checked, onCheckedChange = null)
-                                                Column(Modifier.weight(1f)) {
-                                                    Text(node.displayName.ifBlank { "无属性节点" }, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                                    Text(node.className + " · node " + node.id, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                                }
-                                                TextButton(onClick = {
-                                                    expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
-                                                }) { Text(if (node.id in expandedNodeIds) "收起" else "展开") }
-                                            }
-                                            Text("ID：" + (node.viewId ?: "无") + " · 文本：" + (node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() } ?: "无"), style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                                            if (node.id in expandedNodeIds) {
-                                                Text("坐标：" + (node.bounds?.toString() ?: "快照未提供"), style = MaterialTheme.typography.bodySmall)
-                                                Text("父节点：" + (node.parentId?.toString() ?: "未知") + " · 子节点：" + node.childCount + " · 可点击：" + node.clickable + " · 长按：" + node.longClickable + " · 可用：" + node.enabled, style = MaterialTheme.typography.bodySmall)
-                                            }
+                                            Text("父节点：" + (node.parentId?.toString() ?: "未知") + " · 子节点：" + node.childCount + " · 可点击：" + node.clickable + " · 长按：" + node.longClickable + " · 可用：" + node.enabled, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
                 item {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
