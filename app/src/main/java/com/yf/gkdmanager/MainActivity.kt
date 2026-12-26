@@ -918,8 +918,11 @@ private fun SnapshotManagerScreen() {
                                 TextButton(onClick = { showUnselectedNodes = !showUnselectedNodes }) {
                                     Text(if (showUnselectedNodes) "仅显示已选择可用控件" else "展开其余 " + (usefulCount - selectedNodeIds.count { id -> snap.nodes.any { it.id == id && isUsefulSnapshotNode(it, snap) } }).coerceAtLeast(0) + " 个可用节点")
                                 }
-                                TextButton(onClick = { expandedNodeIds = snap.nodes.filter { isUsefulSnapshotNode(it, snap) }.map { it.id }.toSet() }) { Text("展开可用详情") }
-                                TextButton(onClick = { expandedNodeIds = emptySet() }) { Text("折叠详情") }
+                                val allUsefulDetailsExpanded = snap.nodes.filter { isUsefulSnapshotNode(it, snap) }.all { it.id in expandedNodeIds }
+                                TextButton(onClick = {
+                                    expandedNodeIds = if (allUsefulDetailsExpanded) emptySet()
+                                    else snap.nodes.filter { isUsefulSnapshotNode(it, snap) }.map { it.id }.toSet()
+                                }) { Text(if (allUsefulDetailsExpanded) "折叠详情" else "展开详情") }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { showUselessNodes = !showUselessNodes }) {
