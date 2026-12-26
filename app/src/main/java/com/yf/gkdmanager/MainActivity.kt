@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 
 private const val TARGET_REPO = "yf9571341941-cmd/Personal-GKD-only-YF"
-private const val TARGET_PATH = "custom/gkd.json5"
+private const val TARGET_PATH = "incoming/gkd.json5"
 private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/Personal-GKD-only-YF/main/dist/gkd.json5"
 private const val API_FILE = "https://api.github.com/repos/$TARGET_REPO/contents/$TARGET_PATH"
 private val http = OkHttpClient.Builder()
