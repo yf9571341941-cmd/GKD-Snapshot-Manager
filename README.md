@@ -1,37 +1,34 @@
-# GKD 快照管理器
+# GKD Snapshot Manager
 
-Android 原生应用：导入 GKD 快照 ZIP，选择需要触发的可点击控件，预览规则变更，并在用户明确确认后将规则提交到主订阅仓库。
+Android application for importing GKD snapshots, generating and certifying rules, staging multiple rules, and publishing them to the user's standalone subscription.
 
-## 当前功能（0.2.0）
+## Subscription target
 
-- 导入 GKD 快照 ZIP，解析 appId、appInfo、activityId、nodes。
-- 展示可点击且对用户可见的节点，允许人工选择目标控件。
-- 根据节点类名、资源 ID 和 clickable 属性生成 GKD selector。
-- 使用 GitHub Fine-grained Token 读取 My-GKD-Subscription/custom/gkd.json5。
-- 支持新建独立规则标题，或安全添加到同一应用的已有标题组。
-- 已有标题组先经过本地结构初筛：检查 group key、应用内 rule key 唯一性、rules 结构、Activity 限制和重复规则；存在硬性冲突的标题组不会显示为候选。
-- 选择候选标题组后，还必须通过火山方舟语义审核，确认新规则与标题组属于同一功能类别；不同页面但同功能可以合并，不同用途或无法确认时阻止合并并建议新建独立标题。
-- AI 不可用、审核失败或返回不确定时默认拒绝合并；新建独立标题不依赖 AI 语义审核。
-- 预览后才允许暂存；重复 selector、Key 冲突、Activity 范围风险或结构异常均按失败关闭处理。
-- 只更新 custom/gkd.json5，不直接修改 dist/gkd.json5，不触碰订阅 ID、version、checkUpdateUrl。
-- ZIP 流式扫描，不解压到磁盘；限制条目数、单文件大小和总读取量。
+The app writes only to:
+
+- Repository: `yf9571341941-cmd/Personal-GKD-only-YF`
+- User rule file: `custom/gkd.json5`
+- Published subscription: `dist/gkd.json5`
+- Version check: `dist/gkd.version.json5`
+- Subscription ID: `957134`
+
+The standalone subscription builder merges user-owned custom rules into the local snapshot. User rules are preserved, placed ahead of matching snapshot rules, and are never overwritten by snapshot data. A rule change increments the published numeric version exactly once per build; a no-op rebuild keeps the current version. Failed validation does not publish a new version.
+
+The previous repository `yf9571341941-cmd/My-GKD-Subscription` is not modified by this app.
 
 ## GitHub Token
 
-创建 Fine-grained personal access token：
-1. Repository access 仅选择 yf9571341941-cmd/My-GKD-Subscription。
-2. Repository permissions 设置 Contents: Read and write。
-3. 在 APP 中粘贴 Token。Token 只在当前运行内存中使用，不写入源码或持久化存储。
+Create a Fine-grained personal access token and grant repository access to `yf9571341941-cmd/Personal-GKD-only-YF` only, with:
 
-提交目标固定为：
-https://github.com/yf9571341941-cmd/My-GKD-Subscription/blob/main/custom/gkd.json5
+- `Contents: Read and write`
+- Metadata read-only (default)
 
-提交后，原主订阅仓库的 GitHub Actions 负责重新合并和构建订阅。等待该仓库工作流完成后，再在 GKD 中更新订阅。
+Actions write permission is not required. The app reads the public Actions status and published version to confirm that a rule upload has completed. The token can be encrypted locally with Android Keystore when the remember-token option is enabled.
 
-## 构建
+## Build
 
-需要 JDK 17、Gradle 8.9 和 Android SDK：
-gradle :app:assembleDebug
-
-APK 输出：app/build/outputs/apk/debug/app-debug.apk
-GitHub Actions 会构建 Debug APK 并上传 workflow artifact。
+- Android Gradle Plugin project; JDK 17.
+- Run unit tests: `gradle :app:testDebugUnitTest`
+- Build APK: `gradle :app:assembleDebug`
+- APK output: `app/build/outputs/apk/debug/app-debug.apk`
+- GitHub Actions builds the Debug APK and uploads it as a workflow artifact.
