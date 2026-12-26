@@ -91,6 +91,8 @@ internal object SnapshotStructureNormalizer {
             fun string(keys: List<String>): String? = value(keys)?.let(::scalarString)?.takeIf { it.isNotBlank() }
             fun bool(keys: List<String>, default: Boolean): Boolean =
                 value(keys)?.let(::scalarBoolean) ?: default
+            fun nullableBool(keys: List<String>): Boolean? =
+                value(keys)?.let(::scalarBoolean)
 
             val parentRaw = parentRawByIndex[index]
             val parentId = parentRaw?.let { idToInt[it] }
@@ -122,7 +124,11 @@ internal object SnapshotStructureNormalizer {
                     ?: (firstValue(node, childrenKeys)?.takeIf { it.isJsonArray }?.asJsonArray?.size())
                     ?: 0),
                 longClickable = bool(listOf("longClickable", "long_clickable", "isLongClickable"), false),
-                enabled = bool(listOf("enabled", "isEnabled"), true)
+                enabled = bool(listOf("enabled", "isEnabled"), true),
+                focusable = nullableBool(listOf("focusable", "isFocusable")),
+                checkable = nullableBool(listOf("checkable", "isCheckable")),
+                checked = nullableBool(listOf("checked", "isChecked")),
+                editable = nullableBool(listOf("editable", "isEditable"))
             )
         }
 

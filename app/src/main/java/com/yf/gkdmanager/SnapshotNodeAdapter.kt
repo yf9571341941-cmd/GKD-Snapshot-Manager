@@ -51,7 +51,10 @@ internal class SnapshotNodeAdapter(nodes: List<SnapshotNode>) : NodeAdapter<Snap
             "parent" -> node.parentId?.let(byId::get)
             // These attributes are not present in the imported snapshot schema. Returning null
             // is safer than inventing values and accidentally matching a selector.
-            "focusable", "checkable", "checked", "editable" -> null
+            "focusable" -> node.focusable
+            "checkable" -> node.checkable
+            "checked" -> node.checked
+            "editable" -> node.editable
             else -> null
         }
     }

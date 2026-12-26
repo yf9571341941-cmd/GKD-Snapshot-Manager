@@ -192,4 +192,23 @@ class GkdSelectorEngineTest {
         assertEquals(1, byResourceId.matchCount)
         assertEquals(0, byLegacyViewId.matchCount)
     }
+
+    @Test
+    fun mapsOptionalSelectorStateAttributesFromSnapshot() {
+        val sourceNode = node(
+            id = 5,
+            className = "android.widget.CheckBox",
+            clickable = true
+        ).copy(focusable = true, checkable = true, checked = false, editable = false)
+        val nodes = listOf(sourceNode)
+        val result = GkdSelectorEngine.validateAndMatch(
+            selectorSource = "@CheckBox[focusable=true][checkable=true][checked=false][editable=false]",
+            nodes = nodes,
+            expectedActionNodeId = 5
+        )
+        assertTrue(result.compiled)
+        assertTrue(result.typeValidated)
+        assertEquals(1, result.matchCount)
+        assertEquals(listOf(5), result.matchedNodeIds)
+    }
 }

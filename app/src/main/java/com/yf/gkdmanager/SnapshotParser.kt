@@ -22,7 +22,11 @@ data class SnapshotNode(
     val childCount: Int, val longClickable: Boolean, val enabled: Boolean,
     // Preserve source identity fields independently; viewId remains the legacy selector-facing value.
     val resourceId: String? = null,
-    val vid: String? = null
+    val vid: String? = null,
+    val focusable: Boolean? = null,
+    val checkable: Boolean? = null,
+    val checked: Boolean? = null,
+    val editable: Boolean? = null
 ) {
     val displayName: String
         get() = listOfNotNull(desc?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() },

@@ -172,4 +172,32 @@ class SnapshotStructureNormalizerTest {
         assertFalse(result.warnings.any { it.contains("父节点引用") })
     }
 
+
+    @Test
+    fun parsesOptionalSelectorStateAttributesWithoutInventingMissingValues() {
+        val root = JsonParser.parseString(
+            """{
+              "appId":"example.state",
+              "nodes":[
+                {"id":1,"attr":{
+                  "name":"android.widget.CheckBox",
+                  "focusable":true,
+                  "checkable":true,
+                  "checked":false,
+                  "editable":false
+                }},
+                {"id":2,"attr":{"name":"android.widget.View"}}
+              ]
+            }"""
+        ).asJsonObject
+        val nodes = SnapshotStructureNormalizer.normalize(root).nodes
+        assertEquals(true, nodes[0].focusable)
+        assertEquals(true, nodes[0].checkable)
+        assertEquals(false, nodes[0].checked)
+        assertEquals(false, nodes[0].editable)
+        assertNull(nodes[1].focusable)
+        assertNull(nodes[1].checkable)
+        assertNull(nodes[1].checked)
+        assertNull(nodes[1].editable)
+    }
 }
