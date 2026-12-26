@@ -152,6 +152,7 @@ class GkdSelectorEngineTest {
         assertTrue(result.compiled)
         assertTrue(result.typeValidated)
         assertEquals(1, result.matchCount)
+        assertEquals(listOf(10), result.matchedStartNodeIds)
         assertTrue(result.error.orEmpty().contains("语义起点与提案指定目标节点不一致"))
     }
 
@@ -171,6 +172,7 @@ class GkdSelectorEngineTest {
         assertTrue(result.compiled)
         assertTrue(result.typeValidated)
         assertEquals(2, result.matchCount)
+        assertEquals(listOf(11, 12), result.matchedStartNodeIds)
         assertTrue(result.error.orEmpty().contains("匹配到 2 个语义起点"))
     }
 

@@ -17,6 +17,7 @@ internal data class AiProposalValidationResult(
     val matchCount: Int = 0,
     val engineCompiled: Boolean = false,
     val typeValidated: Boolean = false,
+    val matchedStartNodeIds: List<Int> = emptyList(),
     val matchedNodeIds: List<Int> = emptyList(),
     val runtimeVerified: Boolean = false,
     val repairableByAi: Boolean = false,
@@ -124,6 +125,7 @@ internal object AiRuleProposalValidator {
             )
             lastEngine = engine
             val passed = engine.compiled && engine.typeValidated && engine.matchCount == 1 &&
+                engine.matchedStartNodeIds.singleOrNull() == target.id &&
                 engine.matchedNodeIds.singleOrNull() == clickTarget.id
             if (passed) {
                 val reasons = buildList {
@@ -141,6 +143,7 @@ internal object AiRuleProposalValidator {
                     matchCount = engine.matchCount,
                     engineCompiled = engine.compiled,
                     typeValidated = engine.typeValidated,
+                    matchedStartNodeIds = engine.matchedStartNodeIds,
                     matchedNodeIds = engine.matchedNodeIds,
                     reasons = reasons
                 )
@@ -157,6 +160,7 @@ internal object AiRuleProposalValidator {
             matchCount = engine?.matchCount ?: 0,
             engineCompiled = engine?.compiled ?: false,
             typeValidated = engine?.typeValidated ?: false,
+            matchedStartNodeIds = engine?.matchedStartNodeIds.orEmpty(),
             matchedNodeIds = engine?.matchedNodeIds.orEmpty(),
             repairableByAi = true,
             reasons = failures.ifEmpty { listOf("AI 选择器和本地兜底选择器均未通过官方 GKD 引擎验证") }

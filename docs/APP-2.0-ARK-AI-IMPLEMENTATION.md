@@ -119,7 +119,7 @@ AI proposals now pass these independent gates before the existing confirmation f
 1. Official selector syntax compilation.
 2. Official GKD selector type validation with `createDefaultSelectorTypeModel()`.
 3. Official selector execution starting from the exact semantic target node in the imported snapshot tree.
-4. Exactly one semantic start node across the full snapshot, and it must be the AI-proposed target node. That unique start must resolve to exactly one action node whose ID equals the AI-proposed clickable target. The selector must therefore match the target content and resolve to the correct clickable node; matching a broad clickable ancestor alone is insufficient.
+4. Exactly one semantic start node across the full snapshot, and it must be the AI-proposed target node. That unique start must resolve to exactly one action node whose ID equals the AI-proposed clickable target. The validator checks both the semantic start-node IDs and the resulting action-node IDs; matching a broad clickable ancestor alone is insufficient.
 
 A successful snapshot match is not runtime proof. The UI must continue to report target-app execution as unverified until actual GKD runtime evidence is supplied. All original manual selection and publishing controls remain in place.
 

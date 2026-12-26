@@ -232,7 +232,7 @@ private fun SnapshotManagerScreen() {
                         appendLine(explanation)
                         appendLine("官方 GKD 引擎：语法解析通过。")
                         appendLine("官方 GKD 引擎：类型检查通过。")
-                        appendLine("官方 GKD 引擎：匹配到 ${validation.matchCount} 个语义目标起点；动作节点 ID：${validation.matchedNodeIds.joinToString()}。")
+                        appendLine("官方 GKD 引擎：语义目标起点 ID：${validation.matchedStartNodeIds.joinToString()}；动作节点 ID：${validation.matchedNodeIds.joinToString()}。")
                         appendLine("实机运行验证：${if (validation.runtimeVerified) "已验证" else "尚未验证"}。")
                         appendLine("选择器来源：${if (validation.selectorSource == "AI") "AI 候选" else "本地兜底"}。")
                         appendLine("AI 有限自动修复：${repairAttempts}/2 次。")

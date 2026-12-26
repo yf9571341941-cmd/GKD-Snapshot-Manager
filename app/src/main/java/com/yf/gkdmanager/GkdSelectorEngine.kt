@@ -10,6 +10,7 @@ internal data class GkdSelectorEngineResult(
     val compiled: Boolean,
     val typeValidated: Boolean,
     val matchCount: Int,
+    val matchedStartNodeIds: List<Int> = emptyList(),
     val matchedNodeIds: List<Int>,
     val error: String? = null
 )
@@ -82,6 +83,7 @@ internal object GkdSelectorEngine {
                 compiled = true,
                 typeValidated = true,
                 matchCount = matchedStartIds.size,
+                matchedStartNodeIds = matchedStartIds,
                 matchedNodeIds = matchedActionIds,
                 error = "官方 GKD 引擎在当前快照中匹配到 ${matchedStartIds.size} 个语义起点，要求唯一匹配"
             )
@@ -108,6 +110,7 @@ internal object GkdSelectorEngine {
             compiled = true,
             typeValidated = true,
             matchCount = matchedStartIds.size,
+            matchedStartNodeIds = matchedStartIds,
             matchedNodeIds = matchedActionIds
         )
     }
