@@ -93,6 +93,7 @@ internal object GkdSelectorEngine {
                 compiled = true,
                 typeValidated = true,
                 matchCount = matchedStartIds.size,
+                matchedStartNodeIds = matchedStartIds,
                 matchedNodeIds = matchedActionIds,
                 error = "官方 GKD 引擎匹配到的语义起点与提案指定目标节点不一致"
             )
@@ -102,6 +103,7 @@ internal object GkdSelectorEngine {
                 compiled = true,
                 typeValidated = true,
                 matchCount = matchedStartIds.size,
+                matchedStartNodeIds = matchedStartIds,
                 matchedNodeIds = matchedActionIds,
                 error = "官方 GKD 引擎匹配到的动作节点与提案指定节点不一致"
             )

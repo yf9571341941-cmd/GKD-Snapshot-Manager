@@ -49,8 +49,8 @@ internal class SnapshotNodeAdapter(nodes: List<SnapshotNode>) : NodeAdapter<Snap
             "index" -> indexById[node.id]
             "depth" -> depthById[node.id]
             "parent" -> node.parentId?.let(byId::get)
-            // These attributes are not present in the imported snapshot schema. Returning null
-            // is safer than inventing values and accidentally matching a selector.
+            // These optional selector attributes remain null when the source snapshot omits them;
+            // the normalizer never invents false values for missing data.
             "focusable" -> node.focusable
             "checkable" -> node.checkable
             "checked" -> node.checked
