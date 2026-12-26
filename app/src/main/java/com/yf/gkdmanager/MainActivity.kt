@@ -1343,7 +1343,7 @@ private fun SnapshotManagerScreen() {
                         Text("自定义标题组名称和每条规则名称。生成内容只在本机预览和复制，不会上传或修改主订阅。")
                         OutlinedTextField(
                             value = localRuleGroupName,
-                            onValueChange = { localRuleGroupName = it },
+                            onValueChange = { localRuleGroupName = it; localRuleText = "" },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("标题组名称") }
@@ -1352,7 +1352,7 @@ private fun SnapshotManagerScreen() {
                             OutlinedTextField(
                                 value = name,
                                 onValueChange = { value ->
-                                    localRuleNames = localRuleNames.toMutableList().also { it[index] = value }
+                                    localRuleNames = localRuleNames.toMutableList().also { it[index] = value }; localRuleText = ""
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
@@ -1366,7 +1366,7 @@ private fun SnapshotManagerScreen() {
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = MaterialTheme.shapes.small
                             ) {
-                                Text(localRuleText, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                                Text(localRuleText, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, maxLines = 8)
                             }
                         }
                     }
