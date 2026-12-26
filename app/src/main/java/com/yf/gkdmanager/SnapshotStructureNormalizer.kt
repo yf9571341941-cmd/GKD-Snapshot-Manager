@@ -98,12 +98,19 @@ internal object SnapshotStructureNormalizer {
                 warnings += "节点 ${rawIds[index]} 的父节点引用“$parentRaw”不存在或不唯一。"
             }
             val nodeId = idToInt[rawIds[index]] ?: normalizedIdAt(index, rawIds, idToInt, used)
+            // Do not collapse resourceId, vid and the node's own identity into one field.
+            // GKD snapshots commonly use attr.id for resourceId while top-level id is the node key.
+            val resourceId = string(listOf("resourceId", "viewId"))
+                ?: string(listOf("id"))?.takeUnless { it == rawIds[index] }
+            val vid = string(listOf("vid"))
+            val legacyViewId = resourceId ?: vid ?: string(listOf("idName"))
             SnapshotNode(
                 id = nodeId,
                 className = string(listOf("name", "className", "class", "type", "viewClass"))
                     ?: "android.view.View",
-                viewId = string(listOf("viewId", "resourceId", "vid", "idName", "id"))
-                    ?.takeUnless { it == rawIds[index] },
+                viewId = legacyViewId,
+                resourceId = resourceId,
+                vid = vid,
                 text = string(listOf("text", "label", "title", "value")),
                 desc = string(listOf("desc", "contentDescription", "content-desc", "accessibilityLabel", "hint")),
                 clickable = bool(listOf("clickable", "isClickable"), false),
