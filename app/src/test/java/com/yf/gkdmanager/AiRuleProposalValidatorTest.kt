@@ -92,9 +92,10 @@ class AiRuleProposalValidatorTest {
 
     @Test
     fun marksUnresolvedSelectorAsRepairableButStillRejectsIt() {
+        val sharedBounds = NodeBounds(0, 0, 40, 40)
         val nodes = listOf(
-            node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true),
-            node(3, "android.widget.Button", resourceId = "example:id/close", clickable = true)
+            node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true).copy(bounds = sharedBounds),
+            node(3, "android.widget.Button", resourceId = "example:id/close", clickable = true).copy(bounds = sharedBounds)
         )
         val result = AiRuleProposalValidator.validate(
             proposal(selector = "@Button[unknownProperty=1]"),
