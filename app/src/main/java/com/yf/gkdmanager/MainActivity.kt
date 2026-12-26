@@ -588,7 +588,10 @@ private fun SnapshotManagerScreen() {
                 status = "GitHub 源文件提交成功，暂存规则暂时保留，正在等待公开版本号发生变化。"
                 buildProgress = SubscriptionBuildProgress("等待主订阅版本更新", "已记录上传前版本：$previousPublishedVersion；正在等待公开版本号发生变化…")
                 launch {
-                    SubscriptionBuildMonitor.watch(previousPublishedVersion, commitSha) { progress ->
+                    val expectedRules = stagedRules.map { item ->
+                        PublishedRuleExpectation(item.appId, item.rule.get("matches")?.toString().orEmpty())
+                    }
+                    SubscriptionBuildMonitor.watch(previousPublishedVersion, commitSha, expectedRules) { progress ->
                         buildProgress = progress
                         if (progress.finished && progress.success == true) {
                             stagedRules = stagedRules.filterNot { it.id in uploadedStagedIds }
