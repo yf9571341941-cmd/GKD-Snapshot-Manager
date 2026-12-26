@@ -38,3 +38,8 @@ Actions write permission is not required. The app reads the public Actions statu
 - Build APK: `gradle :app:assembleDebug`
 - APK output: `app/build/outputs/apk/debug/app-debug.apk`
 - GitHub Actions builds the Debug APK and uploads it as a workflow artifact.
+
+
+## License
+
+This project is licensed under [GNU GPL-3.0-only](LICENSE). Third-party components and their provenance are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

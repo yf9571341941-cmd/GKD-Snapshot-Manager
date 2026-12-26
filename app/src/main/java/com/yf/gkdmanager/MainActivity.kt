@@ -204,19 +204,22 @@ private fun SnapshotManagerScreen() {
                     focusedNodeId = targetId
                     arkAnalysis = buildString {
                         appendLine(explanation)
-                        appendLine("本地快照匹配：唯一匹配 1 个节点。")
-                        appendLine("本地候选选择器：${validation.selector}")
+                        appendLine("官方 GKD 引擎：语法解析通过。")
+                        appendLine("官方 GKD 引擎：类型检查通过。")
+                        appendLine("官方 GKD 引擎：快照匹配 ${validation.matchCount} 个动作节点（ID：${validation.matchedNodeIds.joinToString()}）。")
+                        appendLine("实机运行验证：尚未验证。")
+                        appendLine("候选选择器：${validation.selector}")
                         validation.reasons.forEach { appendLine("• $it") }
                         root.getAsJsonArray("evidence")?.forEach { appendLine("证据：${it.asString}") }
                         root.getAsJsonArray("uncertainties")?.forEach { appendLine("待确认：${it.asString}") }
                     }.trim()
                     arkRecommendations = mapOf(
-                        targetId to (clickId to "自然语言规则提案已通过快照节点身份、应用、Activity、点击祖先关系和本地唯一性检查。")
+                        targetId to (clickId to "自然语言规则提案已通过快照节点身份、应用、Activity、点击祖先关系及官方 GKD 引擎语法、类型和匹配检查；实机运行未验证。")
                     )
                     selectedArkRecommendations = emptyMap()
                     showArkAnalysisDialog = true
                     ArkApiKeyVault.save(context, key)
-                    arkStatus = "AI 候选已生成并通过快照内唯一匹配；请在弹窗中检查并确认，之后仍需规则认证。"
+                    arkStatus = "AI 候选已通过官方 GKD 选择器解析、类型检查及快照唯一匹配；实机运行尚未验证。请检查并确认，之后仍需规则认证。"
                 } else {
                     arkAnalysis = validation.reasons.joinToString("\n").ifBlank { "AI 未能提供可安全验证的规则候选。" }
                     arkRecommendations = emptyMap()

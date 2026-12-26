@@ -107,3 +107,18 @@ The current direct Responses API client and Keystore vault are the baseline. Any
 ## Current baseline notes
 
 The current main branch includes the partial Ark client, Keystore vault, selected-node analysis, online documentation certification, and snapshot-only node validation. The audit confirms these are foundations to extend, not reasons to duplicate the integration. The current CI workflow runs unit tests and builds the Debug APK on pushes to main and pull requests targeting main.
+
+
+## Official selector engine integration (GPL-3.0-only)
+
+The feature branch now vendors the official `gkd-selector` Kotlin `commonMain` and `jvmMain` sources from upstream commit `301e7e0a2aeb6ede954dcb93dbf53e56ae45a57d` (package `@gkd-kit/selector 0.6.1`). The exact provenance and license are recorded in `gkd-selector/UPSTREAM.md` and `THIRD_PARTY_NOTICES.md`.
+
+The Android app consumes the JVM target through the `:gkd-selector` module. The snapshot adapter uses stable normalized node IDs, preserves source child order, and maps `id` (resource ID) and `vid` independently. Unsupported snapshot attributes remain unavailable rather than being invented.
+
+AI proposals now pass these independent gates before the existing confirmation flow:
+1. Official selector syntax compilation.
+2. Official GKD selector type validation with `createDefaultSelectorTypeModel()`.
+3. Official selector execution over the imported snapshot tree.
+4. Exactly one matched action node, and its ID must equal the AI-proposed clickable target node.
+
+A successful snapshot match is not runtime proof. The UI must continue to report target-app execution as unverified until actual GKD runtime evidence is supplied. All original manual selection and publishing controls remain in place.
