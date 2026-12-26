@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1446,7 +1448,13 @@ private fun SnapshotManagerScreen() {
                 onDismissRequest = { showArkAnalysisDialog = false },
                 title = { Text("AI 分析建议 · 由你选择") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.62f).dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(arkAnalysis.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                         if (arkRecommendations.isEmpty()) {
                             Text("没有找到可直接执行的无障碍点击节点。可以返回节点列表检查选择，或切换“坐标强制点击”：选择一个唯一触发锚点，再在截图上点选真实点击位置。AI 不会伪造坐标。", color = MaterialTheme.colorScheme.error)
