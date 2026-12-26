@@ -161,4 +161,20 @@ class AiRuleProposalValidatorTest {
         assertEquals("LOCAL", result.selectorSource)
         assertTrue(result.selector.orEmpty().contains("TextView"))
     }
+
+    @Test
+    fun localFallbackSelectorPrefersResourceIdOverLegacyViewId() {
+        val sourceNode = node(
+            id = 2,
+            className = "android.widget.Button",
+            resourceId = "example:id/real",
+            clickable = true
+        ).copy(viewId = "legacy:id/old")
+        val result = AiRuleProposalValidator.validate(
+            proposal(), "example.app", "example.app.MainActivity", listOf(sourceNode)
+        )
+        assertEquals(AiProposalValidationStatus.SNAPSHOT_MATCHED, result.status)
+        assertTrue(result.selector.orEmpty().contains("example:id/real"))
+        assertFalse(result.selector.orEmpty().contains("legacy:id/old"))
+    }
 }

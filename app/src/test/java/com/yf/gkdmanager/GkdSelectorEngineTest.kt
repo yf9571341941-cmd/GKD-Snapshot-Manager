@@ -173,4 +173,23 @@ class GkdSelectorEngineTest {
         assertEquals(2, result.matchCount)
         assertTrue(result.error.orEmpty().contains("匹配到 2 个语义起点"))
     }
+
+    @Test
+    fun idSelectorUsesResourceIdBeforeLegacyViewId() {
+        val sourceNode = node(
+            id = 7,
+            className = "android.widget.Button",
+            resourceId = "example:id/real",
+            clickable = true
+        ).copy(viewId = "legacy:id/old")
+        val nodes = listOf(sourceNode)
+        val byResourceId = GkdSelectorEngine.validateAndMatch(
+            "@Button[id='example:id/real']", nodes, expectedActionNodeId = 7
+        )
+        val byLegacyViewId = GkdSelectorEngine.validateAndMatch(
+            "@Button[id='legacy:id/old']", nodes, expectedActionNodeId = 7
+        )
+        assertEquals(1, byResourceId.matchCount)
+        assertEquals(0, byLegacyViewId.matchCount)
+    }
 }

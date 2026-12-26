@@ -33,7 +33,7 @@ internal class SnapshotNodeAdapter(nodes: List<SnapshotNode>) : NodeAdapter<Snap
         return when (name) {
             "id" -> node.resourceId ?: node.viewId
             "vid" -> node.vid
-            "name" -> node.className.substringAfterLast('.')
+            "name" -> node.className
             "text" -> node.text
             "desc" -> node.desc
             "clickable" -> node.clickable
