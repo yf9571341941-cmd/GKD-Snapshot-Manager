@@ -49,14 +49,15 @@ internal object GkdSelectorEngine {
             is SelectorTypeResult.Success -> Unit
         }
 
-        val startNode = nodes.firstOrNull { it.id == startNodeId }
-            ?: return GkdSelectorEngineResult(
+        if (nodes.none { it.id == startNodeId }) {
+            return GkdSelectorEngineResult(
                 compiled = true,
                 typeValidated = true,
                 matchCount = 0,
                 matchedNodeIds = emptyList(),
                 error = "语义目标节点不在当前快照中"
             )
+        }
         val adapter = SnapshotNodeAdapter(nodes)
         val matchedPairs = runCatching {
             nodes.mapNotNull { candidate ->

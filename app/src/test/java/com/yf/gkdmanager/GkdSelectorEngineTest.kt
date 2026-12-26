@@ -154,4 +154,23 @@ class GkdSelectorEngineTest {
         assertEquals(1, result.matchCount)
         assertTrue(result.error.orEmpty().contains("语义起点与提案指定目标节点不一致"))
     }
+
+    @Test
+    fun rejectsMultipleSemanticTargetsEvenWhenTheyResolveToSameClickableAncestor() {
+        val nodes = listOf(
+            node(10, "android.widget.Button", resourceId = "example:id/container", clickable = true),
+            node(11, "android.widget.TextView", parentId = 10, text = "关闭"),
+            node(12, "android.widget.TextView", parentId = 10, text = "关闭")
+        )
+        val result = GkdSelectorEngine.validateAndMatch(
+            selectorSource = "@Button[id='example:id/container'] > TextView[text='关闭']",
+            nodes = nodes,
+            expectedActionNodeId = 10,
+            startNodeId = 11
+        )
+        assertTrue(result.compiled)
+        assertTrue(result.typeValidated)
+        assertEquals(2, result.matchCount)
+        assertTrue(result.error.orEmpty().contains("匹配到 2 个语义起点"))
+    }
 }
