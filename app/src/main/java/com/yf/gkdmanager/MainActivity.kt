@@ -206,7 +206,7 @@ private fun SnapshotManagerScreen() {
                     TokenVault.clear(context)
                     ""
                 }
-                status = "已读取专属订阅 custom/gkd.json5；${groupSourceNote} 订阅 ID 与更新地址保持不变，规则实际变更后版本号由构建流程自动递增。$tokenSaveNote"
+                status = "已读取专属订阅个人规则文件；${groupSourceNote} 仅发布个人规则，规则实际变更后版本号由构建流程自动递增。$tokenSaveNote"
             } catch (t: Throwable) {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
@@ -443,7 +443,7 @@ private fun SnapshotManagerScreen() {
                 }
                 appendLine()
                 appendLine("加入暂存后可以继续导入其他应用快照；所有暂存规则将在最后统一检查并上传。")
-                appendLine("订阅 ID 与更新地址保持不变；规则实际变更后，版本号由专属订阅构建流程自动递增。")
+                appendLine("本订阅只发布个人规则；规则实际变更后，版本号由构建流程自动递增。")
             }
             status = "已生成 ${staged.size} 条规则的暂存预览，请确认后加入暂存区。"
         } catch (t: Throwable) { error = t.message ?: "生成预览失败" }
@@ -609,7 +609,7 @@ private fun SnapshotManagerScreen() {
 
 
     MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
-        Scaffold(topBar = { TopAppBar(title = { Text(if (showManager) "规则管理" else "规则添加", fontWeight = FontWeight.Bold) }, actions = { TextButton(onClick = { showManager = !showManager }) { Text(if (showManager) "规则添加" else "规则管理") } }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text("规则添加", fontWeight = FontWeight.Bold) }) }) { padding ->
             if (showManager) {
                 Box(Modifier.padding(padding)) {
                     RuleManagementScreen(token = token, onTokenChange = { token = it })
@@ -666,7 +666,7 @@ private fun SnapshotManagerScreen() {
                                 Button(onClick = { commitChanges() }, enabled = !busy && subscriptionText != null && contentSha != null, modifier = Modifier.fillMaxWidth()) {
                                     Text(if (busy) "正在上传…" else "统一检查并上传全部暂存规则（${stagedRules.size}）")
                                 }
-                                if (subscriptionText == null) Text("请先导入一个快照并读取主订阅，随后即可统一上传暂存规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                if (subscriptionText == null) Text("请先导入快照并读取专属订阅，随后即可统一上传暂存规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             } else {
                                 Text("暂存区为空。每次选好规则后加入暂存，可清理快照继续处理下一个应用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
