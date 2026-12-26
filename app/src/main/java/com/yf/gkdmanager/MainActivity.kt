@@ -178,8 +178,8 @@ private fun SnapshotManagerScreen() {
         selectedArkRecommendations = emptyMap()
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    ArkResponsesClient.proposeRuleFromSnapshot(
+                val (proposalText, validation, repairAttempts) = withContext(Dispatchers.IO) {
+                    var proposal = ArkResponsesClient.proposeRuleFromSnapshot(
                         apiKey = key,
                         userIntent = intent,
                         packageName = snap.packageName,
@@ -187,17 +187,43 @@ private fun SnapshotManagerScreen() {
                         nodes = snap.allNodes,
                         screenshot = snap.screenshot
                     )
+                    var checked = AiRuleProposalValidator.validate(
+                        proposal.text, snap.packageName, snap.activityId, snap.allNodes
+                    )
+                    var attempts = 0
+                    val maxAttempts = 2
+                    while (
+                        checked.status == AiProposalValidationStatus.REJECTED &&
+                        checked.repairableByAi &&
+                        attempts < maxAttempts &&
+                        !proposal.quotaExhausted
+                    ) {
+                        attempts++
+                        val repaired = ArkResponsesClient.repairRuleProposal(
+                            apiKey = key,
+                            userIntent = intent,
+                            packageName = snap.packageName,
+                            activityId = snap.activityId,
+                            nodes = snap.allNodes,
+                            previousProposal = proposal.text,
+                            validationErrors = checked.reasons,
+                            attempt = attempts
+                        )
+                        if (repaired.quotaExhausted || repaired.text.isBlank()) break
+                        proposal = repaired
+                        checked = AiRuleProposalValidator.validate(
+                            proposal.text, snap.packageName, snap.activityId, snap.allNodes
+                        )
+                    }
+                    Triple(proposal.text, checked, attempts)
                 }
-                val validation = AiRuleProposalValidator.validate(
-                    result.text, snap.packageName, snap.activityId, snap.allNodes
-                )
                 val targetId = validation.targetNodeId
                 val clickId = validation.clickTargetNodeId
                 if (validation.status == AiProposalValidationStatus.SNAPSHOT_MATCHED &&
                     targetId != null && clickId != null &&
                     snap.nodes.any { it.id == targetId }
                 ) {
-                    val root = JsonParser.parseString(result.text).asJsonObject
+                    val root = JsonParser.parseString(proposalText).asJsonObject
                     val explanation = root.get("explanation")?.takeIf { it.isJsonPrimitive }?.asString
                         ?: "AI 已生成候选规则。"
                     selectedNodeIds = setOf(targetId)
@@ -208,6 +234,8 @@ private fun SnapshotManagerScreen() {
                         appendLine("官方 GKD 引擎：类型检查通过。")
                         appendLine("官方 GKD 引擎：快照匹配 ${validation.matchCount} 个动作节点（ID：${validation.matchedNodeIds.joinToString()}）。")
                         appendLine("实机运行验证：尚未验证。")
+                        appendLine("选择器来源：${if (validation.selectorSource == "AI") "AI 候选" else "本地兜底"}。")
+                        appendLine("AI 有限自动修复：${repairAttempts}/2 次。")
                         appendLine("候选选择器：${validation.selector}")
                         validation.reasons.forEach { appendLine("• $it") }
                         root.getAsJsonArray("evidence")?.forEach { appendLine("证据：${it.asString}") }
@@ -219,9 +247,12 @@ private fun SnapshotManagerScreen() {
                     selectedArkRecommendations = emptyMap()
                     showArkAnalysisDialog = true
                     ArkApiKeyVault.save(context, key)
-                    arkStatus = "AI 候选已通过官方 GKD 选择器解析、类型检查及快照唯一匹配；实机运行尚未验证。请检查并确认，之后仍需规则认证。"
+                    arkStatus = "AI 候选已通过官方 GKD 选择器解析、类型检查及快照唯一匹配（自动修复 ${repairAttempts} 次）；实机运行尚未验证。请检查并确认，之后仍需规则认证。"
                 } else {
-                    arkAnalysis = validation.reasons.joinToString("\n").ifBlank { "AI 未能提供可安全验证的规则候选。" }
+                    arkAnalysis = buildString {
+                        appendLine(validation.reasons.joinToString("\n").ifBlank { "AI 未能提供可安全验证的规则候选。" })
+                        appendLine("AI 有限自动修复：${repairAttempts}/2 次。")
+                    }.trim()
                     arkRecommendations = emptyMap()
                     selectedArkRecommendations = emptyMap()
                     arkStatus = when (validation.status) {

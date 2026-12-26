@@ -116,4 +116,54 @@ internal object AiRuleProposalValidator {
         status = AiProposalValidationStatus.REJECTED,
         reasons = listOf(reason)
     )
+
+    @Test
+    fun usesAiSelectorWhenOfficialEngineConfirmsIt() {
+        val nodes = listOf(node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true))
+        val result = AiRuleProposalValidator.validate(
+            proposal(selector = "@Button[id='example:id/close']"),
+            "example.app", "example.app.MainActivity", nodes
+        )
+        assertEquals(AiProposalValidationStatus.SNAPSHOT_MATCHED, result.status)
+        assertEquals("AI", result.selectorSource)
+        assertTrue(result.engineCompiled)
+        assertTrue(result.typeValidated)
+    }
+
+    @Test
+    fun fallsBackToLocalSelectorWhenAiSelectorFailsOfficialEngine() {
+        val nodes = listOf(node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true))
+        val result = AiRuleProposalValidator.validate(
+            proposal(selector = "@Fake[unknownProperty=1]"),
+            "example.app", "example.app.MainActivity", nodes
+        )
+        assertEquals(AiProposalValidationStatus.SNAPSHOT_MATCHED, result.status)
+        assertEquals("LOCAL", result.selectorSource)
+        assertFalse(result.selector.orEmpty().contains("Fake"))
+    }
+
+    @Test
+    fun marksUnresolvedSelectorAsRepairableButStillRejectsIt() {
+        val nodes = listOf(
+            node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true),
+            node(3, "android.widget.Button", resourceId = "example:id/close", clickable = true)
+        )
+        val result = AiRuleProposalValidator.validate(
+            proposal(selector = "@Button[unknownProperty=1]"),
+            "example.app", "example.app.MainActivity", nodes
+        )
+        assertEquals(AiProposalValidationStatus.REJECTED, result.status)
+        assertTrue(result.repairableByAi)
+    }
+
+    @Test
+    fun packageMismatchIsNotAutomaticallyRepairable() {
+        val nodes = listOf(node(2, "android.widget.Button", resourceId = "example:id/close", clickable = true))
+        val result = AiRuleProposalValidator.validate(
+            proposal(packageName = "other.app"),
+            "example.app", "example.app.MainActivity", nodes
+        )
+        assertEquals(AiProposalValidationStatus.REJECTED, result.status)
+        assertFalse(result.repairableByAi)
+    }
 }
