@@ -107,6 +107,10 @@ private fun SnapshotManagerScreen() {
     var stagedCandidate by remember { mutableStateOf<List<StagedRule>?>(null) }
     var certificationReport by remember { mutableStateOf<GkdCertificationReport?>(null) }
     var certificationBusy by remember { mutableStateOf(false) }
+    var showLocalRuleExport by remember { mutableStateOf(false) }
+    var localRuleGroupName by remember { mutableStateOf("开屏广告") }
+    var localRuleNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var localRuleText by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -478,6 +482,41 @@ private fun SnapshotManagerScreen() {
         preview = null
         pendingText = null
         status = "已加入暂存区：新增 ${additions.size} 条，当前共 ${stagedRules.size} 条规则。"
+    }
+
+    fun buildLocalRuleText(): String {
+        val candidate = stagedCandidate ?: throw IllegalStateException("当前没有可导出的规则")
+        val snap = snapshot ?: throw IllegalStateException("当前快照已失效，请重新导入")
+        val groupName = localRuleGroupName.trim()
+        require(groupName.isNotBlank()) { "标题组名称不能为空" }
+        require(candidate.isNotEmpty()) { "没有可导出的规则" }
+        require(localRuleNames.size == candidate.size) { "规则名称数量不匹配" }
+        require(localRuleNames.all { it.trim().isNotBlank() }) { "每条规则都必须填写规则名" }
+
+        val app = JsonObject().apply {
+            addProperty("id", snap.packageName)
+            addProperty("name", snap.appName)
+            add("groups", JsonArray().apply {
+                add(JsonObject().apply {
+                    addProperty("key", 0)
+                    addProperty("name", groupName)
+                    addProperty("desc", "由规则添加 APP 生成的本地规则")
+                    addProperty("enable", true)
+                    if (candidate.first().activityId.isNotBlank()) {
+                        add("activityIds", JsonArray().apply { add(candidate.first().activityId) })
+                    }
+                    add("rules", JsonArray().apply {
+                        candidate.forEachIndexed { index, item ->
+                            val rule = item.rule.deepCopy()
+                            rule.addProperty("key", index)
+                            rule.addProperty("name", localRuleNames[index].trim())
+                            add(rule)
+                        }
+                    })
+                })
+            })
+        }
+        return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(app) + "\\n"
     }
 
     fun deleteStaged(ids: Set<String>) {
@@ -1161,6 +1200,17 @@ private fun SnapshotManagerScreen() {
                                 Text(text, style = MaterialTheme.typography.bodySmall)
                                 if (stagedCandidate != null) {
                                     OutlinedButton(
+                                        onClick = {
+                                            val candidate = stagedCandidate.orEmpty()
+                                            localRuleGroupName = "开屏广告"
+                                            localRuleNames = candidate.indices.map { "规则${it + 1}" }
+                                            localRuleText = ""
+                                            showLocalRuleExport = true
+                                        },
+                                        enabled = !busy && stagedCandidate?.isNotEmpty() == true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("生成可复制的本地规则") }
+                                    OutlinedButton(
                                         onClick = { runCandidateCertification() },
                                         enabled = !busy && !certificationBusy,
                                         modifier = Modifier.fillMaxWidth()
@@ -1281,6 +1331,65 @@ private fun SnapshotManagerScreen() {
                         showNodeRiskDialog = false
                         pendingNodeRiskOverrides = emptyMap()
                     }) { Text("返回重新选择") }
+                }
+            )
+        }
+        if (showLocalRuleExport) {
+            AlertDialog(
+                onDismissRequest = { showLocalRuleExport = false },
+                title = { Text("生成本地规则") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("自定义标题组名称和每条规则名称。生成内容只在本机预览和复制，不会上传或修改主订阅。")
+                        OutlinedTextField(
+                            value = localRuleGroupName,
+                            onValueChange = { localRuleGroupName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("标题组名称") }
+                        )
+                        localRuleNames.forEachIndexed { index, name ->
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { value ->
+                                    localRuleNames = localRuleNames.toMutableList().also { it[index] = value }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text("规则名 ${index + 1}") }
+                            )
+                        }
+                        if (localRuleText.isNotBlank()) {
+                            Text("已生成 JSON5 内容，可直接复制到 GKD 本地规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(localRuleText, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = {
+                            runCatching { localRuleText = buildLocalRuleText() }
+                                .onFailure { error = it.message ?: "本地规则生成失败" }
+                        }) { Text("生成预览") }
+                        Button(
+                            enabled = localRuleText.isNotBlank(),
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GKD 本地规则", localRuleText))
+                                status = "本地规则已复制到剪贴板；未上传主订阅。"
+                                showLocalRuleExport = false
+                            }
+                        ) { Text("复制") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLocalRuleExport = false }) { Text("关闭") }
                 }
             )
         }
