@@ -516,7 +516,7 @@ private fun SnapshotManagerScreen() {
                 })
             })
         }
-        return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(app) + "\\n"
+        return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(app) + "\n"
     }
 
     fun deleteStaged(ids: Set<String>) {
