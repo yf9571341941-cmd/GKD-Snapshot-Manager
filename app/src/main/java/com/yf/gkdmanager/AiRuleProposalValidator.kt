@@ -14,6 +14,9 @@ internal data class AiProposalValidationResult(
     val clickTargetNodeId: Int? = null,
     val selector: String? = null,
     val matchCount: Int = 0,
+    val engineCompiled: Boolean = false,
+    val typeValidated: Boolean = false,
+    val matchedNodeIds: List<Int> = emptyList(),
     val reasons: List<String> = emptyList()
 )
 
@@ -91,13 +94,36 @@ internal object AiRuleProposalValidator {
                 reasons = listOf("本地快照选择器匹配数为 ${local.second}，无法唯一定位")
             )
         }
+        val engine = GkdSelectorEngine.validateAndMatch(
+            selectorSource = local.first,
+            nodes = nodes,
+            expectedActionNodeId = clickTarget.id
+        )
+        if (!engine.compiled || !engine.typeValidated || engine.matchCount != 1 ||
+            engine.matchedNodeIds.singleOrNull() != clickTarget.id
+        ) {
+            return AiProposalValidationResult(
+                status = AiProposalValidationStatus.REJECTED,
+                targetNodeId = target.id,
+                clickTargetNodeId = clickTarget.id,
+                selector = local.first,
+                matchCount = engine.matchCount,
+                engineCompiled = engine.compiled,
+                typeValidated = engine.typeValidated,
+                matchedNodeIds = engine.matchedNodeIds,
+                reasons = listOf(engine.error ?: "官方 GKD 引擎验证未通过")
+            )
+        }
         return AiProposalValidationResult(
             status = AiProposalValidationStatus.SNAPSHOT_MATCHED,
             targetNodeId = target.id,
             clickTargetNodeId = clickTarget.id,
             selector = local.first,
-            matchCount = local.second,
-            reasons = listOf("仅通过本地快照唯一匹配；尚未执行完整 GKD 选择器引擎或目标应用实机测试")
+            matchCount = engine.matchCount,
+            engineCompiled = engine.compiled,
+            typeValidated = engine.typeValidated,
+            matchedNodeIds = engine.matchedNodeIds,
+            reasons = listOf("已通过官方 GKD 选择器语法解析、类型检查和快照唯一匹配；尚未进行目标应用实机运行验证")
         )
     }
 
