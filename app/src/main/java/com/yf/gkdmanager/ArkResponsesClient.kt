@@ -1,5 +1,7 @@
 package com.yf.gkdmanager
 
+import android.graphics.Bitmap
+import android.util.Base64
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -26,6 +28,66 @@ internal object ArkResponsesClient {
     data class Result(val text: String, val quotaExhausted: Boolean = false)
 
     fun testConnection(apiKey: String): Result = request(apiKey, "请仅回复：连接成功。")
+
+    /**
+     * Creates an untrusted rule proposal from natural-language intent, snapshot hierarchy
+     * and an optional screenshot. Callers must independently validate and ask for confirmation.
+     */
+    fun proposeRuleFromSnapshot(
+        apiKey: String,
+        userIntent: String,
+        packageName: String,
+        activityId: String,
+        nodes: List<SnapshotNode>,
+        screenshot: Bitmap?
+    ): Result {
+        require(userIntent.isNotBlank()) { "请先描述希望自动处理的控件或弹窗。" }
+        require(packageName.isNotBlank()) { "快照缺少应用包名，不能生成规则提案。" }
+        require(nodes.isNotEmpty()) { "快照没有可供分析的节点。" }
+
+        val boundedNodes = nodes.take(MAX_CONTEXT_NODES)
+        val nodePayload = JsonArray().also { array ->
+            boundedNodes.forEach { node ->
+                array.add(JsonObject().apply {
+                    addProperty("id", node.id)
+                    addProperty("parentId", node.parentId)
+                    addProperty("class", node.className)
+                    addProperty("resourceId", node.resourceId)
+                    addProperty("vid", node.vid)
+                    addProperty("legacyViewId", node.viewId)
+                    addProperty("text", node.text)
+                    addProperty("description", node.desc)
+                    addProperty("clickable", node.clickable)
+                    addProperty("longClickable", node.longClickable)
+                    addProperty("enabled", node.enabled)
+                    addProperty("visible", node.visible)
+                    addProperty("bounds", node.bounds?.toString())
+                    addProperty("childCount", node.childCount)
+                })
+            }
+        }
+        val prompt = """
+            你是 GKD 自动化规则的候选方案生成器。请根据用户需求、应用信息、无障碍节点树和截图（如果提供）提出候选规则。
+            用户需求：$userIntent
+            应用包名：$packageName
+            当前 Activity：$activityId
+            节点数据是否完整：${nodes.size <= MAX_CONTEXT_NODES}
+            已提供节点数：${boundedNodes.size} / ${nodes.size}
+            id 是快照内部节点 ID；parentId 是父节点 ID；resourceId、vid、legacyViewId 是不同字段，不得互相替代。
+            只能引用节点数据中真实存在的 id。clickTargetNodeId 必须是目标自身或其真实可点击祖先。
+            不得猜测坐标，不得生成 clickCenter，不得把截图视觉推测伪装成节点树证据。证据不足时返回待确认或拒绝。
+            只输出一个合法 JSON 对象，不要 Markdown。字段：
+            decision（PROPOSED、NEEDS_USER_INPUT 或 REJECTED）、
+            packageName、activityId、targetNodeId（整数或 null）、
+            clickTargetNodeId（整数或 null）、selector（字符串或 null）、
+            action（只能是 click 或 null）、explanation（字符串）、
+            evidence（字符串数组）、uncertainties（字符串数组）。
+            selector 是未经验证的候选文本，不能声称已通过 GKD 引擎执行验证。
+            节点数据：
+            $nodePayload
+        """.trimIndent()
+        return request(apiKey, prompt, screenshot?.let(::encodeScreenshot))
+    }
 
     /** Focused layered context; no screenshot, API key, or subscription token is sent. */
     fun analyzeAmbiguity(apiKey: String, packageName: String, nodes: List<SnapshotNode>, targetIds: Set<Int>): Result {
@@ -184,7 +246,29 @@ internal object ArkResponsesClient {
         return request(apiKey, prompt)
     }
 
-    private fun request(apiKey: String, prompt: String): Result {
+    private fun encodeScreenshot(bitmap: Bitmap): String {
+        val maxDimension = 1280
+        val scale = minOf(1f, maxDimension.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
+            bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1), true
+        ) else bitmap
+        try {
+            val output = java.io.ByteArrayOutputStream()
+            var quality = 78
+            do {
+                output.reset()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                quality -= 10
+            } while (output.size() > 1_800_000 && quality >= 48)
+            require(output.size() <= 2_000_000) { "快照截图压缩后仍超过安全上传上限。" }
+            return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
+    private fun request(apiKey: String, prompt: String, imageDataUri: String? = null): Result {
         require(apiKey.isNotBlank()) { "请先填写火山方舟 API Key" }
         check(!quotaBlocked) { "火山方舟额度已触发保护，本次运行期间已暂停云端请求；请检查额度后重新启动 App。" }
         val input = JsonArray().apply {
@@ -195,6 +279,12 @@ internal object ArkResponsesClient {
                         addProperty("type", "input_text")
                         addProperty("text", prompt)
                     })
+                    if (!imageDataUri.isNullOrBlank()) {
+                        add(JsonObject().apply {
+                            addProperty("type", "input_image")
+                            addProperty("image_url", imageDataUri)
+                        })
+                    }
                 })
             })
         }
