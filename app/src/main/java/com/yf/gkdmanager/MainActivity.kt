@@ -1048,7 +1048,7 @@ private fun SnapshotManagerScreen() {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("3. 连接主订阅仓库", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("需要 GitHub Fine-grained Token：Contents 设为 Read and write，Actions 设为 Read-only。只需读取构建状态，不需要 Actions: write；不会再尝试用 Token 手动触发构建。勾选后会使用 Android Keystore 在本机加密保存。")
+                            Text("需要 GitHub Fine-grained Token：将 yf9571341941-cmd/Personal-GKD-only-YF 加入授权仓库，Contents 设为 Read and write，Metadata 保持只读即可。Actions 权限不需要；构建状态通过公开接口读取。勾选后会使用 Android Keystore 在本机加密保存。")
                             OutlinedTextField(
                                 value = token, onValueChange = { token = it }, modifier = Modifier.fillMaxWidth(),
                                 label = { Text("GitHub Token") }, singleLine = true,
@@ -1355,7 +1355,7 @@ private object GitHubFiles {
         http.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw IllegalStateException(
-                "GitHub 读取失败 HTTP ${response.code}：${apiMessage(body)}"
+                if (response.code == 404 || response.code == 403) "无法读取专属订阅仓库：请确认 Fine-grained Token 已授权 yf9571341941-cmd/Personal-GKD-only-YF，并授予 Contents: Read and write。GitHub 返回 HTTP ${response.code}：${apiMessage(body)}" else "GitHub 读取失败 HTTP ${response.code}：${apiMessage(body)}"
             )
             val json = JSONObject(body)
             val raw = Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
