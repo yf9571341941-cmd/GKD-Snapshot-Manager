@@ -39,9 +39,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 
-private const val TARGET_REPO = "yf9571341941-cmd/My-GKD-Subscription"
+private const val TARGET_REPO = "yf9571341941-cmd/Personal-GKD-only-YF"
 private const val TARGET_PATH = "custom/gkd.json5"
-private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.json5"
+private const val PUBLISHED_DIST = "https://raw.githubusercontent.com/yf9571341941-cmd/Personal-GKD-only-YF/main/dist/gkd.json5"
 private const val API_FILE = "https://api.github.com/repos/$TARGET_REPO/contents/$TARGET_PATH"
 private val http = OkHttpClient.Builder()
     .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
@@ -206,7 +206,7 @@ private fun SnapshotManagerScreen() {
                     TokenVault.clear(context)
                     ""
                 }
-                status = "已读取主订阅 custom/gkd.json5；${groupSourceNote} 订阅 ID、version、checkUpdateUrl 不会被修改。$tokenSaveNote"
+                status = "已读取专属订阅 custom/gkd.json5；${groupSourceNote} 订阅 ID 与更新地址保持不变，规则实际变更后版本号由构建流程自动递增。$tokenSaveNote"
             } catch (t: Throwable) {
                 error = t.message ?: "读取主订阅失败"
             } finally { busy = false }
@@ -443,7 +443,7 @@ private fun SnapshotManagerScreen() {
                 }
                 appendLine()
                 appendLine("加入暂存后可以继续导入其他应用快照；所有暂存规则将在最后统一检查并上传。")
-                appendLine("订阅 ID、version、checkUpdateUrl 不会被修改。")
+                appendLine("订阅 ID 与更新地址保持不变；规则实际变更后，版本号由专属订阅构建流程自动递增。")
             }
             status = "已生成 ${staged.size} 条规则的暂存预览，请确认后加入暂存区。"
         } catch (t: Throwable) { error = t.message ?: "生成预览失败" }
