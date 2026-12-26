@@ -19,7 +19,14 @@ data class NodeBounds(val left: Int, val top: Int, val right: Int, val bottom: I
 data class SnapshotNode(
     val id: Int, val className: String, val viewId: String?, val text: String?, val desc: String?,
     val clickable: Boolean, val visible: Boolean, val bounds: NodeBounds?, val parentId: Int?,
-    val childCount: Int, val longClickable: Boolean, val enabled: Boolean
+    val childCount: Int, val longClickable: Boolean, val enabled: Boolean,
+    // Preserve source identity fields independently; viewId remains the legacy selector-facing value.
+    val resourceId: String? = null,
+    val vid: String? = null,
+    val focusable: Boolean? = null,
+    val checkable: Boolean? = null,
+    val checked: Boolean? = null,
+    val editable: Boolean? = null
 ) {
     val displayName: String
         get() = listOfNotNull(desc?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() },
@@ -30,7 +37,7 @@ data class SnapshotNode(
         val type = className.substringAfterLast('.').ifBlank { "View" }
         val result = linkedSetOf<String>()
         // Prefer stable semantic attributes over screen coordinates.
-        viewId?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
+        (resourceId ?: viewId)?.takeIf { it.isNotBlank() }?.let { result += "@$type[id=\"${escape(it)}\"]" }
         desc?.takeIf { it.isNotBlank() }?.let { result += "@$type[desc=\"${escape(it)}\"]" }
         text?.takeIf { it.isNotBlank() }?.let { result += "@$type[text=\"${escape(it)}\"]" }
         // Last-resort class-only selector for sparse nodes.
@@ -108,7 +115,7 @@ data class SnapshotNode(
         fun value(key: String): String? = Regex("""\[$key="((?:\\.|[^"])*)"\]""")
             .find(selector)?.groupValues?.get(1)?.replace("\\\"", "\"")?.replace("\\\\", "\\")
         val id = value("id"); val d = value("desc"); val t = value("text")
-        if (id != null && viewId != id) return false
+        if (id != null && (resourceId ?: viewId) != id) return false
         if (d != null && desc != d) return false
         if (t != null && text != t) return false
         if (selector.contains("[clickable=true]") && !clickable) return false

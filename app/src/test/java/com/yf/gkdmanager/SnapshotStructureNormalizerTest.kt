@@ -31,6 +31,47 @@ class SnapshotStructureNormalizerTest {
     }
 
     @Test
+    fun preservesNodeIdResourceIdAndVidAsSeparateFields() {
+        val root = JsonParser.parseString(
+            """{
+              "appId":"example.identifiers",
+              "nodes":[
+                {
+                  "id":17,
+                  "vid":"legacy-view-17",
+                  "attr":{
+                    "name":"android.widget.TextView",
+                    "id":"example:id/action",
+                    "text":"目标"
+                  }
+                }
+              ]
+            }"""
+        ).asJsonObject
+
+        val node = SnapshotStructureNormalizer.normalize(root).nodes.single()
+        assertEquals(17, node.id)
+        assertEquals("example:id/action", node.resourceId)
+        assertEquals("legacy-view-17", node.vid)
+        assertEquals("example:id/action", node.viewId)
+    }
+
+    @Test
+    fun doesNotTreatNumericNodeIdentityAsResourceId() {
+        val root = JsonParser.parseString(
+            """{
+              "appId":"example.numeric",
+              "nodes":[{"id":42,"name":"android.view.View"}]
+            }"""
+        ).asJsonObject
+
+        val node = SnapshotStructureNormalizer.normalize(root).nodes.single()
+        assertEquals(42, node.id)
+        assertNull(node.resourceId)
+        assertNull(node.vid)
+    }
+
+    @Test
     fun readsNestedNodeCollectionAndStringParentReference() {
         val root = JsonParser.parseString(
             """{
@@ -131,4 +172,32 @@ class SnapshotStructureNormalizerTest {
         assertFalse(result.warnings.any { it.contains("父节点引用") })
     }
 
+
+    @Test
+    fun parsesOptionalSelectorStateAttributesWithoutInventingMissingValues() {
+        val root = JsonParser.parseString(
+            """{
+              "appId":"example.state",
+              "nodes":[
+                {"id":1,"attr":{
+                  "name":"android.widget.CheckBox",
+                  "focusable":true,
+                  "checkable":true,
+                  "checked":false,
+                  "editable":false
+                }},
+                {"id":2,"attr":{"name":"android.widget.View"}}
+              ]
+            }"""
+        ).asJsonObject
+        val nodes = SnapshotStructureNormalizer.normalize(root).nodes
+        assertEquals(true, nodes[0].focusable)
+        assertEquals(true, nodes[0].checkable)
+        assertEquals(false, nodes[0].checked)
+        assertEquals(false, nodes[0].editable)
+        assertNull(nodes[1].focusable)
+        assertNull(nodes[1].checkable)
+        assertNull(nodes[1].checked)
+        assertNull(nodes[1].editable)
+    }
 }

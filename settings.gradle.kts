@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "GKD-Snapshot-Manager"
-include(":app")
+include(":app", ":gkd-selector")
