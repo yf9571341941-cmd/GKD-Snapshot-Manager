@@ -19,10 +19,10 @@ internal data class SubscriptionBuildProgress(
 internal data class PublishedRuleExpectation(val appId: String, val matches: String)
 
 internal object SubscriptionBuildMonitor {
-    private const val VERSION_URL = "https://raw.githubusercontent.com/yf9571341941-cmd/My-GKD-Subscription/main/dist/gkd.version.json5"
+    private const val VERSION_URL = "https://raw.githubusercontent.com/yf9571341941-cmd/Personal-GKD-only-YF/main/dist/gkd.version.json5"
     private const val SUB_ID = 957134L
-    private const val ACTIONS_URL = "https://github.com/yf9571341941-cmd/My-GKD-Subscription/actions/workflows/update.yml"
-    private const val RUNS_API = "https://api.github.com/repos/yf9571341941-cmd/My-GKD-Subscription/actions/runs"
+    private const val ACTIONS_URL = "https://github.com/yf9571341941-cmd/Personal-GKD-only-YF/actions/workflows/update.yml"
+    private const val RUNS_API = "https://api.github.com/repos/yf9571341941-cmd/Personal-GKD-only-YF/actions/runs"
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
