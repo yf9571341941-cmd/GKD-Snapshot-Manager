@@ -1049,6 +1049,7 @@ private fun SnapshotManagerScreen() {
                             }
                         }
                     }
+                }
                 item {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
