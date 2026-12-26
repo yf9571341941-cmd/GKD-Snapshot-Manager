@@ -18,6 +18,7 @@ internal data class AiProposalValidationResult(
     val engineCompiled: Boolean = false,
     val typeValidated: Boolean = false,
     val matchedNodeIds: List<Int> = emptyList(),
+    val runtimeVerified: Boolean = false,
     val repairableByAi: Boolean = false,
     val reasons: List<String> = emptyList()
 )
@@ -62,7 +63,9 @@ internal object AiRuleProposalValidator {
         fun intField(name: String): Int? {
             val value = root.get(name) ?: return null
             if (!value.isJsonPrimitive || !value.asJsonPrimitive.isNumber) return null
-            return runCatching { value.asInt }.getOrNull()
+            val raw = value.asJsonPrimitive.asString
+            if (!raw.matches(Regex("-?\\d+"))) return null
+            return raw.toIntOrNull()
         }
         val targetId = intField("targetNodeId")
             ?: return rejected("AI 提案缺少有效 targetNodeId", repairable = true)

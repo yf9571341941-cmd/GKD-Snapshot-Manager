@@ -122,3 +122,12 @@ AI proposals now pass these independent gates before the existing confirmation f
 4. Exactly one matched action node, and its ID must equal the AI-proposed clickable target node.
 
 A successful snapshot match is not runtime proof. The UI must continue to report target-app execution as unverified until actual GKD runtime evidence is supplied. All original manual selection and publishing controls remain in place.
+
+
+## Bounded AI repair
+
+The validator now tries the AI-proposed selector first and accepts it only if the official GKD engine compiles it, validates its types, and uniquely matches the exact proposed clickable action node. If that fails, the app tries a locally generated selector that must pass the same engine gates.
+
+If neither candidate passes, the app may request at most two repair attempts from Ark. Each repair receives the prior proposal as untrusted data, the local engine diagnostics, the original user intent, and the bounded snapshot node context. Repair requests do not resend screenshots or subscription credentials. Every returned proposal is parsed and fully revalidated from the beginning; there is no AI self-approval or bypass. Identity mismatches are not automatically repaired. Exhausted or unsuccessful attempts remain rejected and do not enter the confirmation/publishing path.
+
+The validation result carries a separate `runtimeVerified` flag. It remains false until actual target-app/GKD runtime evidence is collected; selector compilation and snapshot matching never set it true.

@@ -102,7 +102,8 @@ internal object ArkResponsesClient {
 
     /**
      * One bounded repair attempt. Only the rejected proposal and local engine diagnostics are
-     * sent back with the snapshot tree; no API key, subscription token, or screenshot is included.
+     * sent back with the snapshot tree. The API key is used only for the HTTPS Authorization
+     * header and is not included in the prompt or logs; no subscription token or screenshot is included.
      */
     fun repairRuleProposal(
         apiKey: String,
