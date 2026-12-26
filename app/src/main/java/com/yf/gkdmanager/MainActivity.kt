@@ -99,7 +99,6 @@ private fun SnapshotManagerScreen() {
     var busy by remember { mutableStateOf(false) }
     var buildProgress by remember { mutableStateOf<SubscriptionBuildProgress?>(null) }
     var status by remember { mutableStateOf("导入 GKD 快照后，选择要点击的控件。") }
-    var showManager by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var stagedRules by remember { mutableStateOf(StagingStore.load(context)) }
     var selectedStagedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -610,11 +609,6 @@ private fun SnapshotManagerScreen() {
 
     MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF087E8B))) {
         Scaffold(topBar = { TopAppBar(title = { Text("规则添加", fontWeight = FontWeight.Bold) }) }) { padding ->
-            if (showManager) {
-                Box(Modifier.padding(padding)) {
-                    RuleManagementScreen(token = token, onTokenChange = { token = it })
-                }
-            } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
@@ -1341,7 +1335,6 @@ private fun SnapshotManagerScreen() {
                 dismissButton = { TextButton(onClick = { showClearStagingConfirm = false }) { Text("取消") } }
             )
         }
-            }
         }
     }
 }
