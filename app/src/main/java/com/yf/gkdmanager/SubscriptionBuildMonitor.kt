@@ -63,6 +63,7 @@ internal object SubscriptionBuildMonitor {
     suspend fun watch(
         previousVersion: Long,
         commitSha: String,
+        expectedRules: List<PublishedRuleExpectation>,
         onProgress: (SubscriptionBuildProgress) -> Unit
     ) {
         var runUrl: String? = ACTIONS_URL
@@ -95,10 +96,23 @@ internal object SubscriptionBuildMonitor {
             try {
                 val currentVersion = withContext(Dispatchers.IO) { fetchVersion() }
                 if (currentVersion != previousVersion) {
+                    val rulesPublished = withContext(Dispatchers.IO) { verifyPublishedRules(expectedRules) }
+                    if (!rulesPublished) {
+                        onProgress(
+                            SubscriptionBuildProgress(
+                                "版本已变化，正在核验规则内容",
+                                "公开版本已从 $previousVersion 变为 $currentVersion，但尚未在正式订阅中找到本次上传的全部规则；暂存内容会保留，继续核验…",
+                                (attempt + 1).toFloat() / 120f,
+                                runUrl
+                            )
+                        )
+                        delay(5_000)
+                        continue
+                    }
                     onProgress(
                         SubscriptionBuildProgress(
                             "主订阅更新成功",
-                            "上传前版本：$previousVersion；上传后版本：$currentVersion。检测到公开版本号已发生变化，可以在 GKD 中更新订阅。",
+                            "上传前版本：$previousVersion；上传后版本：$currentVersion。本次上传的全部规则均已在正式订阅中核实，可以在 GKD 中更新订阅。",
                             1f,
                             runUrl,
                             true,
@@ -137,6 +151,43 @@ internal object SubscriptionBuildMonitor {
                 false
             )
         )
+    }
+
+
+    private fun verifyPublishedRules(expectedRules: List<PublishedRuleExpectation>): Boolean {
+        if (expectedRules.isEmpty()) return false
+        val request = Request.Builder()
+            .url("https://raw.githubusercontent.com/yf9571341941-cmd/Personal-GKD-only-YF/main/dist/gkd.json5?verify=${System.currentTimeMillis()}")
+            .header("Cache-Control", "no-cache")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val root = JSONObject(response.body?.string().orEmpty())
+            if (root.optLong("id", -1L) != SUB_ID) return false
+            val apps = root.optJSONArray("apps") ?: return false
+            return expectedRules.all { expected ->
+                var found = false
+                for (i in 0 until apps.length()) {
+                    val app = apps.optJSONObject(i) ?: continue
+                    if (app.optString("id") != expected.appId) continue
+                    val groups = app.optJSONArray("groups") ?: continue
+                    for (g in 0 until groups.length()) {
+                        val rules = groups.optJSONObject(g)?.optJSONArray("rules") ?: continue
+                        for (r in 0 until rules.length()) {
+                            val rule = rules.optJSONObject(r) ?: continue
+                            if (rule.opt("matches")?.toString() == expected.matches) {
+                                found = true
+                                break
+                            }
+                        }
+                        if (found) break
+                    }
+                    if (found) break
+                }
+                found
+            }
+        }
     }
 
     private fun findRunUrl(commitSha: String): String? {
