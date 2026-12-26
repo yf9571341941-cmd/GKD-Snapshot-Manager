@@ -19,7 +19,10 @@ data class NodeBounds(val left: Int, val top: Int, val right: Int, val bottom: I
 data class SnapshotNode(
     val id: Int, val className: String, val viewId: String?, val text: String?, val desc: String?,
     val clickable: Boolean, val visible: Boolean, val bounds: NodeBounds?, val parentId: Int?,
-    val childCount: Int, val longClickable: Boolean, val enabled: Boolean
+    val childCount: Int, val longClickable: Boolean, val enabled: Boolean,
+    // Preserve source identity fields independently; viewId remains the legacy selector-facing value.
+    val resourceId: String? = null,
+    val vid: String? = null
 ) {
     val displayName: String
         get() = listOfNotNull(desc?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() },
