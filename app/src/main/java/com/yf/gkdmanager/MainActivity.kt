@@ -93,6 +93,7 @@ private fun SnapshotManagerScreen() {
     var arkBusy by remember { mutableStateOf(false) }
     var arkStatus by remember { mutableStateOf(if (ArkApiKeyVault.hasSaved(context)) "API Key 已在本机加密保存。" else "尚未配置火山方舟 API Key。") }
     var arkAnalysis by remember { mutableStateOf<String?>(null) }
+    var aiRuleIntent by remember { mutableStateOf("") }
     var arkRecommendations by remember { mutableStateOf<Map<Int, Pair<Int, String>>>(emptyMap()) }
     var selectedArkRecommendations by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var showArkAnalysisDialog by remember { mutableStateOf(false) }
@@ -161,6 +162,76 @@ private fun SnapshotManagerScreen() {
                     snapshot = null
                 } finally { busy = false }
             }
+        }
+    }
+
+    fun runAiRuleProposal() {
+        val snap = snapshot ?: run { arkStatus = "请先导入 GKD 快照。"; return }
+        val key = arkApiKey.trim().ifBlank { ArkApiKeyVault.load(context).orEmpty() }
+        val intent = aiRuleIntent.trim()
+        if (!arkEnabled) { arkStatus = "AI 总开关已关闭。"; return }
+        if (key.isBlank()) { arkStatus = "请先填写并加密保存火山方舟 API Key。"; return }
+        if (intent.isBlank()) { arkStatus = "请描述希望自动处理的弹窗、广告或控件。"; return }
+        arkBusy = true
+        arkAnalysis = null
+        arkRecommendations = emptyMap()
+        selectedArkRecommendations = emptyMap()
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ArkResponsesClient.proposeRuleFromSnapshot(
+                        apiKey = key,
+                        userIntent = intent,
+                        packageName = snap.packageName,
+                        activityId = snap.activityId,
+                        nodes = snap.allNodes,
+                        screenshot = snap.screenshot
+                    )
+                }
+                val validation = AiRuleProposalValidator.validate(
+                    result.text, snap.packageName, snap.activityId, snap.allNodes
+                )
+                val targetId = validation.targetNodeId
+                val clickId = validation.clickTargetNodeId
+                if (validation.status == AiProposalValidationStatus.SNAPSHOT_MATCHED &&
+                    targetId != null && clickId != null &&
+                    snap.nodes.any { it.id == targetId }
+                ) {
+                    val root = JsonParser.parseString(result.text).asJsonObject
+                    val explanation = root.get("explanation")?.takeIf { it.isJsonPrimitive }?.asString
+                        ?: "AI 已生成候选规则。"
+                    selectedNodeIds = setOf(targetId)
+                    focusedNodeId = targetId
+                    arkAnalysis = buildString {
+                        appendLine(explanation)
+                        appendLine("本地快照匹配：唯一匹配 1 个节点。")
+                        appendLine("本地候选选择器：${validation.selector}")
+                        validation.reasons.forEach { appendLine("• $it") }
+                        root.getAsJsonArray("evidence")?.forEach { appendLine("证据：${it.asString}") }
+                        root.getAsJsonArray("uncertainties")?.forEach { appendLine("待确认：${it.asString}") }
+                    }.trim()
+                    arkRecommendations = mapOf(
+                        targetId to (clickId to "自然语言规则提案已通过快照节点身份、应用、Activity、点击祖先关系和本地唯一性检查。")
+                    )
+                    selectedArkRecommendations = emptyMap()
+                    showArkAnalysisDialog = true
+                    ArkApiKeyVault.save(context, key)
+                    arkStatus = "AI 候选已生成并通过快照内唯一匹配；请在弹窗中检查并确认，之后仍需规则认证。"
+                } else {
+                    arkAnalysis = validation.reasons.joinToString("\n").ifBlank { "AI 未能提供可安全验证的规则候选。" }
+                    arkRecommendations = emptyMap()
+                    selectedArkRecommendations = emptyMap()
+                    arkStatus = when (validation.status) {
+                        AiProposalValidationStatus.NEEDS_USER_INPUT -> "AI 需要更多信息：${arkAnalysis}"
+                        AiProposalValidationStatus.REJECTED -> "候选规则被本地验证器拒绝：${arkAnalysis}"
+                        AiProposalValidationStatus.SNAPSHOT_MATCHED -> "候选节点不在当前可选节点列表，已拒绝。"
+                    }
+                }
+            } catch (t: Throwable) {
+                arkStatus = t.message ?: "AI 规则提案失败；原有手动规则流程仍可使用。"
+                arkAnalysis = arkStatus
+                arkRecommendations = emptyMap()
+            } finally { arkBusy = false }
         }
     }
 
@@ -1058,7 +1129,21 @@ private fun SnapshotManagerScreen() {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("火山方舟 AI 辅助", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("模型：Doubao-Seed-2.2-turbo（预置推理接入点）", style = MaterialTheme.typography.bodySmall)
-                            Text("本地解析始终优先。仅发送已选节点及相关祖先链、同级节点、子节点和必要的容器上下文，不上传整份快照；AI 不会直接生成或绕过唯一性校验。", style = MaterialTheme.typography.bodySmall)
+                            Text("可用自然语言描述目标，AI 将结合快照节点树和截图提出候选规则；候选必须通过本地检查并由你确认。快照内匹配不等于完整 GKD 引擎或实机运行验证。", style = MaterialTheme.typography.bodySmall)
+                            OutlinedTextField(
+                                value = aiRuleIntent,
+                                onValueChange = { aiRuleIntent = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("描述希望自动处理的内容") },
+                                placeholder = { Text("例如：关闭天翼云盘首页出现的活动弹窗，只点击弹窗右上角关闭按钮") },
+                                minLines = 2,
+                                maxLines = 4
+                            )
+                            Button(
+                                onClick = { runAiRuleProposal() },
+                                enabled = arkEnabled && !arkBusy && snapshot != null && aiRuleIntent.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (arkBusy) "AI 正在分析快照…" else "AI 理解需求并生成候选规则") }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Switch(
                                     checked = arkEnabled,
